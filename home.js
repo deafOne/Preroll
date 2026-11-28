@@ -9,7 +9,7 @@ function marketRender(){
   const blob=JSON.stringify(x).toLowerCase(), t=marketValue(x,["license_type","license_category","type"]).toLowerCase(), s=marketValue(x,["license_status","status","current_status"]).toLowerCase();
   return (!q||blob.includes(q))&&(!type||t===type)&&(!status||s===status);
  });
- const rows=filtered.slice(0,30);
+ const rows=filtered;
  const escText=v=>esc(v||"—");
  const cards=rows.map(x=>{
   const name=marketValue(x,["entity_name","business_name","dba","licensee_name"])||"Licensed business";
