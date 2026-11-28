@@ -283,6 +283,49 @@ async function readBackupStrainCatalog(q,limit){
  )).rows.map(x=>({...x,name:cleanStrainName(x.name,x.id)})).filter(x=>x.name);
  return {strains:rows,total:rows.length,limit,sources:['leafly','weedmaps'],mode:'database-backup'};
 }
+let strainProfileTableReady;
+async function ensureStrainProfileTable(){
+ if(!pool)return;
+ if(!strainProfileTableReady){
+  strainProfileTableReady=pool.query(`
+   CREATE TABLE IF NOT EXISTS strain_profiles(
+    name_key TEXT PRIMARY KEY,
+    strain_name VARCHAR(180) NOT NULL,
+    thc JSONB,terpenes JSONB,cbd JSONB,
+    source_url TEXT,source VARCHAR(40) NOT NULL DEFAULT 'StrainAPI',
+    source_updated_at TIMESTAMPTZ,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   )
+  `).then(()=>pool.query('CREATE INDEX IF NOT EXISTS idx_strain_profiles_name ON strain_profiles(strain_name)'))
+   .catch(error=>{strainProfileTableReady=null;throw error});
+ }
+ await strainProfileTableReady;
+}
+async function attachStoredStrainProfiles(rows){
+ if(!pool||!rows.length)return rows;
+ await ensureStrainProfileTable();
+ const keys=[...new Set(rows.map(row=>strainKey(row.name)).filter(Boolean))];
+ if(!keys.length)return rows;
+ const result=await pool.query(
+  'SELECT name_key,strain_name,thc,terpenes,cbd,source_url,source,source_updated_at,fetched_at FROM strain_profiles WHERE name_key=ANY($1::text[])',
+  [keys]
+ );
+ const byKey=new Map(result.rows.map(row=>[row.name_key,row]));
+ return rows.map(row=>{
+  const saved=byKey.get(strainKey(row.name));
+  if(!saved)return {...row,profile:null};
+  return {...row,profile:{
+   name:saved.strain_name,thc:saved.thc,terpenes:saved.terpenes,cbd:saved.cbd,
+   sourceUrl:saved.source_url,provider:saved.source||'StrainAPI',
+   updatedAt:saved.source_updated_at||saved.fetched_at
+  }};
+ });
+}
+function strainProfileCoverage(rows){
+ const has=value=>value!==null&&value!==undefined&&value!==''&&(!Array.isArray(value)||value.length>0);
+ const complete=rows.filter(row=>row.profile&&has(row.profile.thc)&&has(row.profile.terpenes)).length;
+ return {complete,partial:rows.filter(row=>row.profile&&!(has(row.profile.thc)&&has(row.profile.terpenes))).length,unmatched:rows.length-complete-rows.filter(row=>row.profile&&!(has(row.profile.thc)&&has(row.profile.terpenes))).length};
+}
 app.get('/api/strains',async(req,res,next)=>{
  const q=String(req.query.q||'').trim().toLowerCase();
  const limit=Math.min(20000,Math.max(1,Number(req.query.limit)||100));
@@ -296,17 +339,28 @@ app.get('/api/strains',async(req,res,next)=>{
     'SELECT slug AS id,name,type,source FROM strains WHERE '+filter+' ORDER BY LOWER(name),source LIMIT $2',
     [pattern,limit]
    )).rows.map(x=>({...x,name:cleanStrainName(x.name,x.id)})).filter(x=>x.name);
-   if(rows.length)return res.json({strains:rows,total:rows.length,limit,sources:['leafly','weedmaps'],mode:'database'});
+   if(rows.length){
+    const enriched=await attachStoredStrainProfiles(rows);
+    return res.json({strains:enriched,total:rows.length,limit,sources:['leafly','weedmaps'],mode:'database',profileCoverage:strainProfileCoverage(enriched)});
+   }
   }
   console.warn('Active strain catalog is empty for requested filter; trying permanent backup snapshot.');
   const backup=await readBackupStrainCatalog(q,limit);
-  if(backup.total>0)return res.json(backup);
+  if(backup.total>0){
+   backup.strains=await attachStoredStrainProfiles(backup.strains);
+   backup.profileCoverage=strainProfileCoverage(backup.strains);
+   return res.json(backup);
+  }
   return res.json(readStaticStrainCatalog(q,limit));
  }catch(activeError){
   console.error('Active strain catalog query failed; attempting backup:',activeError.message);
   try{
    const backup=await readBackupStrainCatalog(q,limit);
-   if(backup.total>0)return res.json(backup);
+   if(backup.total>0){
+    backup.strains=await attachStoredStrainProfiles(backup.strains);
+    backup.profileCoverage=strainProfileCoverage(backup.strains);
+    return res.json(backup);
+   }
   }catch(backupError){
    console.error('Permanent strain backup query failed:',backupError.message);
   }
