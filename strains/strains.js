@@ -38,7 +38,7 @@ function displayValue(value){
  return String(value);
 }
 function fact(label,value){const v=displayValue(value);if(!v)return '';return '<div class="strain-fact"><span>'+esc(label)+'</span><strong>'+esc(v)+'</strong></div>'}
-function thcDisplay(value){const v=displayValue(value);if(!v)return '';return /%|\\bpercent\\b|mg\\s*\\//i.test(v)?v:v+'%'}
+function thcDisplay(value){const v=displayValue(value);if(!v)return '';return /%|\bpercent\b|mg\s*\//i.test(v)?v:v+'%'}
 function cardMarkup(s,i){return '<article class="strain-card strain-card-rich" data-card-index="'+i+'"><div class="strain-photo-wrap"><img class="strain-photo" alt="" loading="lazy" hidden><div class="strain-photo-fallback">Checking for a verified strain photo…</div></div><div class="strain-card-body"><div class="strain-meta"><span class="pill">'+esc(s.type||'Unknown')+'</span><span class="pill">'+esc(s.source||'catalog')+'</span></div><h3>'+esc(s.name)+'</h3><p class="strain-description muted">Checking source record for a strain-specific description…</p><div class="strain-facts strain-facts-primary"></div><details class="strain-extra"><summary>View all available strain information</summary><div class="strain-facts strain-facts-all"></div><p class="strain-updated muted"></p></details><div class="card-actions"><a class="btn ghost small strain-source" href="'+sourceUrl(s)+'" target="_blank" rel="noopener noreferrer">Catalog source ↗</a></div></div></article>'}
 async function getProfile(s){
  if(s.profile)return s.profile;
