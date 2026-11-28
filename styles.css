@@ -560,3 +560,8 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .ca-colors .swatch{width:28px;height:28px}
 @media(max-width:850px){.anonymous-canvas{grid-template-columns:1fr}.ca-drawing-card{max-width:100%}}
 @media(max-width:600px){.anonymous-canvas{padding:12px;gap:13px}#drawingCanvas{height:590px;min-height:420px;max-height:none;background-image:linear-gradient(to right,transparent 0,transparent 39px,#e9aaaa 40px,#e9aaaa 41px,transparent 42px),repeating-linear-gradient(to bottom,#fffdf5 0,#fffdf5 29px,#cbd9e5 30px,#fffdf5 31px)}.ca-draw-toolbar{align-items:flex-start;flex-direction:column}.ca-tools{width:100%}.ca-tool{flex:1}}
+
+/* Make the total OCM count a clear, accessible filter reset control. */
+.ocm-total-button{width:100%;font:inherit;text-align:left;color:inherit;cursor:pointer;appearance:none;transition:border-color .18s ease,transform .18s ease,background .18s ease}
+.ocm-total-button:hover,.ocm-total-button:focus-visible{border-color:var(--green);background:linear-gradient(145deg,#1b2a1d,#0d110e);transform:translateY(-2px);outline:none}
+.ocm-total-button:focus-visible{box-shadow:0 0 0 3px #9dff6744}
