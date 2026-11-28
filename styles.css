@@ -144,6 +144,7 @@ h2{font-weight:800}.muted{color:var(--muted)}
 .live-stats strong,.ocm-stat strong{font-variant-numeric:tabular-nums}
 .ocm-dashboard{gap:14px}.ocm-summary{gap:12px}.ocm-stat{border-radius:18px}.ocm-toolbar{padding:5px}
 .ocm-break{background:rgba(255,255,255,.025);border-color:var(--line)}
+.ocm-break-button{width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer;appearance:none;transition:border-color .18s ease,background .18s ease}.ocm-break-button:hover,.ocm-break-button:focus-visible{border-color:var(--green);background:rgba(125,190,110,.09);outline:none}.ocm-break-button[aria-pressed="true"]{border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
 .ocm-list{gap:14px}.ocm-record{border-radius:18px}
 .pill,.strain-chips a,.ocm-tags span{background:rgba(255,255,255,.025)}
 .filters select,select,input,textarea{background:rgba(12,17,14,.82);border-color:var(--line)}
