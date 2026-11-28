@@ -565,3 +565,85 @@ a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,te
 .ocm-total-button{width:100%;font:inherit;text-align:left;color:inherit;cursor:pointer;appearance:none;transition:border-color .18s ease,transform .18s ease,background .18s ease}
 .ocm-total-button:hover,.ocm-total-button:focus-visible{border-color:var(--green);background:linear-gradient(145deg,#1b2a1d,#0d110e);transform:translateY(-2px);outline:none}
 .ocm-total-button:focus-visible{box-shadow:0 0 0 3px #9dff6744}
+
+
+/* LANDING PAGE — stronger section separation and card contrast */
+:root{
+  --landing-band:#101813;
+  --landing-band-alt:#151e17;
+  --landing-card:#1a241c;
+  --landing-card-raised:#202c22;
+  --landing-edge:#3b4d3d;
+}
+.home-hero{
+  background:
+    radial-gradient(ellipse at 78% 18%,#7caf4b24,transparent 38%),
+    linear-gradient(135deg,#101a12 0%,#0b100d 58%,#172218 100%);
+  border-bottom:1px solid #3b4d3d;
+}
+.discover-section,.editorial-section,.community-section{
+  position:relative;
+  isolation:isolate;
+  background:linear-gradient(145deg,#151f17 0%,#101712 58%,#182319 100%);
+  border-top:1px solid #354738;
+  border-bottom:1px solid #354738;
+  box-shadow:0 0 0 100vmax #131c15;
+  clip-path:inset(0 -100vmax);
+}
+.live-section,.market-section,.more-section{
+  position:relative;
+  isolation:isolate;
+  background:linear-gradient(145deg,#0d1510 0%,#121b15 52%,#0c130f 100%);
+  border-top:1px solid #2d4032;
+  border-bottom:1px solid #2d4032;
+  box-shadow:0 0 0 100vmax #0f1711;
+  clip-path:inset(0 -100vmax);
+}
+.discover-section,.live-section,.editorial-section,.market-section,.community-section,.more-section{
+  padding-top:clamp(62px,7vw,96px);
+  padding-bottom:clamp(62px,7vw,96px);
+}
+.discovery-card,.live-stat-card,.community-feed-panel,.more-grid>a{
+  background:linear-gradient(155deg,#202c22 0%,#151e18 100%);
+  border:1px solid #405443;
+  box-shadow:0 12px 32px #0005;
+}
+.discovery-card:hover,.live-stat-card:hover,.more-grid>a:hover{
+  border-color:#9dff67;
+  background:linear-gradient(155deg,#293a2a 0%,#19251b 100%);
+  box-shadow:0 18px 42px #0007,0 0 0 1px #9dff6720;
+}
+.live-stat-card strong,.more-grid>a h3,.discovery-copy h3{
+  color:#f4f8f2;
+}
+.live-stat-card small,.more-grid>a p,.discovery-copy p{
+  color:#bdc9bf;
+}
+.news-card,.community-feed-panel,.ocm-stat,.ocm-record,.panel{
+  background:linear-gradient(155deg,#202b22 0%,#151e18 100%);
+  border-color:#405443;
+}
+.ocm-stat strong,.live-stat-card strong{ text-shadow:0 0 22px #9dff6725; }
+.ocm-break{
+  background:linear-gradient(145deg,#202c22,#151e18);
+  border-color:#405443;
+}
+.ocm-break:hover,.ocm-break:focus-visible{
+  border-color:var(--green);
+  background:#293a2a;
+}
+.section-intro,.live-heading,.section-head,.section-intro>p{
+  position:relative;
+}
+.section-subtitle,.section-intro>p{
+  color:#c0cbc2;
+}
+.site-footer{
+  background:linear-gradient(180deg,#0c120e,#080b09);
+  border-top:1px solid #3b4d3d;
+}
+@media(max-width:600px){
+  .discover-section,.live-section,.editorial-section,.market-section,.community-section,.more-section{
+    padding-top:52px;padding-bottom:52px;
+  }
+}
