@@ -15,7 +15,7 @@ const API = 'https://www.strainapi.com/wp-json/strainapi/v1';
 const REQUEST_GAP_MS = 10_000;
 const BATCH_SIZE = Math.max(1, Math.min(100, Number(process.env.STRAIN_PROFILE_BATCH_SIZE) || 40));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-let lastRequestAt = 0;
+let lastRequestAt = Date.now();
 
 function normalizeName(value = '') {
   return String(value).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
