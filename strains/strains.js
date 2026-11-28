@@ -51,7 +51,7 @@ async function enrichCard(card,s){
   const p=await getProfile(s);
   const desc=card.querySelector('.strain-description');
   desc.textContent=validStrainDescription(p.description)||'No clean, strain-specific description is published by the connected source.';
-  const primary=[fact('Genetics / lineage',p.genetics),fact('THC',p.thc),fact('CBD',p.cbd),fact('Terpenes',p.terpenes)].filter(Boolean);
+  const primary=[fact('Genetics / lineage',p.genetics),fact('THC',p.thc)||fact('THC','Not published by source'),fact('CBD',p.cbd),fact('Terpene profile',p.terpenes)||fact('Terpene profile','Not published by source')].filter(Boolean);
   card.querySelector('.strain-facts-primary').innerHTML=primary.join('');
   const all=[fact('Classification',p.type),fact('Indica share',p.indicaPercent),fact('Sativa share',p.sativaPercent),fact('Breeder',p.breeder),fact('Aliases',p.aliases),fact('Seed type',p.seedType),fact('Genetics / lineage',p.genetics),fact('THC',p.thc),fact('CBD',p.cbd),fact('Terpenes',p.terpenes),fact('Reported effects',p.effects),fact('Flavor',p.flavor),fact('Aroma',p.aroma),fact('Flowering time',p.flowering),fact('Outdoor harvest',p.outdoorHarvest),fact('Plant structure',p.plantStructure),fact('Yield',p.yield),fact('Evidence / data notes',p.evidence),fact('Published',p.publishedAt),fact('Last updated',p.updatedAt),...Object.entries(p.additionalFields||{}).map(([k,v])=>fact(k.replace(/_/g,' '),v))].filter(Boolean);
   card.querySelector('.strain-facts-all').innerHTML=all.length?all.join(''):'<p class="muted">The source has not published additional profile fields for this strain yet.</p>';
@@ -59,7 +59,9 @@ async function enrichCard(card,s){
   const link=card.querySelector('.strain-source');if(p.sourceUrl){link.href=p.sourceUrl;link.textContent='Open original strain profile ↗'}
   await PrerollCommons.loadStrainImage(s.name,card.querySelector('.strain-photo-wrap'));
  }catch(e){
-  card.querySelector('.strain-description').textContent='No exact-name detailed profile is available from the connected source yet. The catalog entry remains searchable; no details have been guessed.';
+  const missing=e.status===404?'Not published by connected source':'Source temporarily unavailable';
+  card.querySelector('.strain-description').textContent=e.status===404?'No exact-name detailed profile is published by the connected source. No THC or terpene values have been guessed.':'The strain profile source could not be reached. Try again later; no values have been guessed.';
+  card.querySelector('.strain-facts-primary').innerHTML=[fact('THC',missing),fact('Terpene profile',missing)].join('');
   await PrerollCommons.loadStrainImage(s.name,card.querySelector('.strain-photo-wrap'));
  }
 }
@@ -87,7 +89,7 @@ async function load(){
   for(const src of [...new Set(catalog.map(x=>x.source).filter(Boolean))].sort()){
    if(![...sf.options].some(o=>o.value===src)){const op=document.createElement('option');op.value=src;op.textContent=src;sf.appendChild(op)}
   }
-  $('#status').textContent='Strain catalog · '+catalog.length.toLocaleString()+' records · profile details shown when available from the source';
+  const coverage=data.profileCoverage||{};$('#status').textContent='Strain catalog · '+catalog.length.toLocaleString()+' records · '+Number(coverage.complete||0).toLocaleString()+' with both THC and terpene data · missing source data is flagged';
   render();
  }catch(e){
   $('#status').textContent='Strain catalog temporarily unavailable';
