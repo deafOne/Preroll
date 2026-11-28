@@ -38,6 +38,7 @@ function displayValue(value){
  return String(value);
 }
 function fact(label,value){const v=displayValue(value);if(!v)return '';return '<div class="strain-fact"><span>'+esc(label)+'</span><strong>'+esc(v)+'</strong></div>'}
+function thcDisplay(value){const v=displayValue(value);if(!v)return '';return /%|\\bpercent\\b|mg\\s*\\//i.test(v)?v:v+'%'}
 function cardMarkup(s,i){return '<article class="strain-card strain-card-rich" data-card-index="'+i+'"><div class="strain-photo-wrap"><img class="strain-photo" alt="" loading="lazy" hidden><div class="strain-photo-fallback">Checking for a verified strain photo…</div></div><div class="strain-card-body"><div class="strain-meta"><span class="pill">'+esc(s.type||'Unknown')+'</span><span class="pill">'+esc(s.source||'catalog')+'</span></div><h3>'+esc(s.name)+'</h3><p class="strain-description muted">Checking source record for a strain-specific description…</p><div class="strain-facts strain-facts-primary"></div><details class="strain-extra"><summary>View all available strain information</summary><div class="strain-facts strain-facts-all"></div><p class="strain-updated muted"></p></details><div class="card-actions"><a class="btn ghost small strain-source" href="'+sourceUrl(s)+'" target="_blank" rel="noopener noreferrer">Catalog source ↗</a></div></div></article>'}
 async function getProfile(s){
  if(s.profile)return s.profile;
@@ -51,7 +52,7 @@ async function enrichCard(card,s){
   const p=await getProfile(s);
   const desc=card.querySelector('.strain-description');
   desc.textContent=validStrainDescription(p.description)||'No clean, strain-specific description is published by the connected source.';
-  const primary=[fact('Genetics / lineage',p.genetics),fact('THC',p.thc)||fact('THC','Not published by source'),fact('CBD',p.cbd),fact('Terpene profile',p.terpenes)||fact('Terpene profile','Not published by source')].filter(Boolean);
+  const primary=[fact('Genetics / lineage',p.genetics),fact('THC',thcDisplay(p.thc))||fact('THC','Not published by source'),fact('CBD',p.cbd),fact('Terpene profile',p.terpenes)||fact('Terpene profile','Not published by source')].filter(Boolean);
   card.querySelector('.strain-facts-primary').innerHTML=primary.join('');
   const all=[fact('Classification',p.type),fact('Indica share',p.indicaPercent),fact('Sativa share',p.sativaPercent),fact('Breeder',p.breeder),fact('Aliases',p.aliases),fact('Seed type',p.seedType),fact('Genetics / lineage',p.genetics),fact('THC',p.thc),fact('CBD',p.cbd),fact('Terpenes',p.terpenes),fact('Reported effects',p.effects),fact('Flavor',p.flavor),fact('Aroma',p.aroma),fact('Flowering time',p.flowering),fact('Outdoor harvest',p.outdoorHarvest),fact('Plant structure',p.plantStructure),fact('Yield',p.yield),fact('Evidence / data notes',p.evidence),fact('Published',p.publishedAt),fact('Last updated',p.updatedAt),...Object.entries(p.additionalFields||{}).map(([k,v])=>fact(k.replace(/_/g,' '),v))].filter(Boolean);
   card.querySelector('.strain-facts-all').innerHTML=all.length?all.join(''):'<p class="muted">The source has not published additional profile fields for this strain yet.</p>';
