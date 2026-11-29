@@ -55,6 +55,14 @@ const DATABASE_URL=process.env.DATABASE_URL;
 if(!DATABASE_URL) console.warn('DATABASE_URL is not configured; strain catalog will use its live-source fallback.');
 
 let pool=DATABASE_URL?new Pool({connectionString:DATABASE_URL,ssl:process.env.NODE_ENV==='production'?{rejectUnauthorized:true}:false}):null;
+let rateLimitCleanupStarted=false;
+function startRateLimitCleanup(){
+ if(rateLimitCleanupStarted)return;
+ rateLimitCleanupStarted=true;
+ const timer=setInterval(()=>{if(pool)pool.query("DELETE FROM request_rate_limits WHERE window_start < now()-interval '1 day'").catch(error=>console.error('Rate-limit cleanup failed:',error.message))},60*60*1000);
+ timer.unref();
+}
+startRateLimitCleanup();
 
 app.use(cors({origin:ORIGIN,credentials:true,methods:['GET','POST'],allowedHeaders:['Content-Type']}));
 app.use(express.json({limit:'50kb',strict:true}));
