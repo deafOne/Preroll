@@ -24,7 +24,7 @@
  <div class="topbuttons"><button id="helpBtn">Controls</button><button id="saveBtn">Save</button><button id="exitBtn">Preroll ↗</button></div>
 </div>
 <div class="hud panel leftpanel"><h3>Local objectives</h3><p id="objective">Visit the greenhouse and start your first crop.</p><p class="hint" id="location">Location: Main Street</p><p>WASD / joystick: move</p><p>E / INTERACT: use nearby building</p><p>F / DRIVE: enter or exit vehicle</p></div>
-<div class="hud panel rightpanel"><h3>Town directory</h3><p>🌱 Greenhouse — grow and harvest</p><p>🏪 Dispensary — sell your harvest</p><p>📦 Warehouse — buy supplies</p><p>🏢 Headquarters — upgrades</p><p>🚙 Vehicle — drive around town</p><div class="mission">Explore, build your operation, and grow your reputation.</div></div>
+<div class="hud panel rightpanel"><h3>Town directory</h3><p>🌱 Greenhouse — grow and harvest</p><p>🏪 Dispensary — sell your harvest</p><p>📦 Warehouse — buy supplies</p><p>🏢 Headquarters — upgrades</p><p>🏪 Corner store — quick supplies</p><p>🔧 Auto shop — vehicle upgrades</p><p>🏦 City bank — savings bonus</p><p>🎵 Music venue — street reputation</p><p>🤝 Community hub — local contracts</p><p>🏙️ Apartments — neighborhood district</p><div class="mission">Explore the city, build your operation, and grow your reputation.</div></div>
 <div class="prompt" id="prompt"><strong id="promptTitle">Interact</strong><div id="promptText">Press E</div></div>
 <div class="toast" id="toast"></div>
 <div class="mobile-controls">
@@ -48,17 +48,44 @@ const box=(w,h,d,m,x,y,z)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(230,230),grass);floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
 function roadStrip(x,z,w,d){box(w,.08,d,road,x,.03,z);if(w>d){for(let a=-w/2+4;a<w/2-2;a+=8)box(3,.03,.16,line,x+a,.09,z)}else{for(let a=-d/2+4;a<d/2-2;a+=8)box(.16,.03,3,line,x,.09,z+a)}}
 roadStrip(0,0,150,12);roadStrip(0,0,12,150);roadStrip(-42,-42,65,8);roadStrip(42,42,65,8);
+// A denser street grid, sidewalks, lane markings and crosswalks turn the map into a compact city.
+roadStrip(-58,0,150,10);roadStrip(58,0,150,10);roadStrip(0,-58,10,150);roadStrip(0,58,10,150);
+for(const z of [-66,-50,50,66])box(150,.12,2,concrete,0,.08,z);
+for(const x of [-66,-50,50,66])box(2,.12,150,concrete,x,.08,0);
+function crosswalk(x,z,horizontal=true){for(let i=-4;i<=4;i++){if(horizontal)box(.8,.035,5,white,x+i*1.35,.13,z);else box(5,.035,.8,white,x,.13,z+i*1.35)}}
+crosswalk(0,-7,true);crosswalk(0,7,true);crosswalk(-7,0,false);crosswalk(7,0,false);
 function building(x,z,w,d,h,color,label){box(w,.35,d,concrete,x,.18,z);box(w,h,d,mat(color),x,h/2+.35,z);const roof=box(w+.6,.35,d+.6,dark,x,h+.52,z);box(w*.34,2,.15,wood,x,1.3,z+d/2+.09);box(w*.5,.45,.18,gold,x,h*.72+.35,z+d/2+.11);for(let i=-1;i<=1;i++)box(.75,1.05,.12,glass,x+i*w*.27,2.1,z+d/2+.1);const sign=box(w*.65,.55,.12,green,x,h+.8,z+d/2+.2);return {x,z,w,d,h,label,mesh:sign};}
 const places=[
  building(-34,-27,19,17,8,0x9a744e,'GREENHOUSE'),
  building(31,-29,17,15,9,0x477d58,'DISPENSARY'),
  building(-35,32,17,16,8,0x6e7477,'WAREHOUSE'),
- building(34,32,20,17,10,0x526e89,'HEADQUARTERS')
+ building(34,32,20,17,10,0x526e89,'HEADQUARTERS'),
+ building(-82,-24,16,15,8,0xb47742,'CORNER STORE'),
+ building(82,-24,19,17,9,0x69757b,'AUTO SHOP'),
+ building(-82,34,17,16,10,0x657b9b,'CITY BANK'),
+ building(82,34,18,17,15,0x887d68,'APARTMENTS'),
+ building(-82,82,20,17,9,0x7d4d64,'MUSIC VENUE'),
+ building(82,82,20,17,8,0x547b6c,'COMMUNITY HUB')
 ];
 function labelSprite(text){const c=document.createElement('canvas');c.width=1024;c.height=256;const ctx=c.getContext('2d');ctx.shadowColor='#000';ctx.shadowBlur=22;ctx.fillStyle='rgba(4,18,10,.96)';ctx.beginPath();ctx.roundRect(12,12,1000,232,34);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle='#8cf0a6';ctx.lineWidth=10;ctx.beginPath();ctx.roundRect(12,12,1000,232,34);ctx.stroke();ctx.fillStyle='#f1fff3';ctx.font='900 92px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,132,920);const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));sp.scale.set(17,4.25,1);sp.renderOrder=1000;return sp;}
-places.forEach(p=>{const s=labelSprite(p.label);s.position.set(p.x,p.h+2.0,p.z+p.d/2+1.1);scene.add(s)});
+places.forEach(p=>{const s=labelSprite(p.label);s.scale.set(p.w*.92,4.1,1);s.position.set(p.x,p.h+2.0,p.z+p.d/2+1.1);scene.add(s)});
+// Street furniture: lamps, hydrants, bins, benches, rooftop equipment and painted wall art.
+function streetLamp(x,z){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.09,.14,6,8),dark);pole.position.set(x,3,z);scene.add(pole);const arm=box(1.3,.12,.12,dark,x+.55,5.8,z);const bulb=new THREE.Mesh(new THREE.SphereGeometry(.28,10,8),gold);bulb.position.set(x+1.05,5.65,z);scene.add(bulb);const light=new THREE.PointLight(0xffd98c,.7,13);light.position.copy(bulb.position);scene.add(light);}
+for(const z of [-48,-12,24,60]){streetLamp(-51,z);streetLamp(51,z)}
+for(const x of [-48,-12,24,60]){streetLamp(x,-51);streetLamp(x,51)}
+function hydrant(x,z){const h=new THREE.Mesh(new THREE.CylinderGeometry(.22,.28,.8,10),mat(0xb8322b));h.position.set(x,.5,z);scene.add(h);const cap=new THREE.Mesh(new THREE.SphereGeometry(.23,10,8),mat(0xb8322b));cap.position.set(x,.96,z);scene.add(cap);}
+function dumpster(x,z){box(2,.9,1.1,mat(0x315b48),x,.55,z);box(2.1,.12,1.2,dark,x,1.05,z);}
+function bench(x,z){box(2.3,.15,.65,wood,x,.65,z);for(const dx of [-.8,.8])box(.12,.65,.12,dark,x+dx,.33,z);}
+for(const [x,z] of [[-49,-45],[49,-45],[-49,45],[49,45],[-15,-49],[15,49]])hydrant(x,z);
+for(const [x,z] of [[-73,-12],[73,-12],[-73,48],[73,48]])dumpster(x,z);
+for(const [x,z] of [[-42,-49],[42,49],[-49,20],[49,-20]])bench(x,z);
+for(const p of places){if(p.label==='APARTMENTS'||p.label==='CITY BANK'||p.label==='HEADQUARTERS'){for(let i=-1;i<=1;i++){const unit=box(2.2,.8,1.8,mat(0x59645f),p.x+i*4,p.h+.9,p.z);unit.rotation.y=.12;}}}
+// Small urban plaza with a mural wall and public notice board.
+box(20,.18,13,concrete,0,.12,91);box(12,4,.35,mat(0x334c4a),0,2,97);
+for(let i=0;i<5;i++)box(1.1,2.2,.12,[mat(0xb84c48),mat(0xe1a64c),mat(0x58a7a0),mat(0x8d6bb0),mat(0x79b86b)][i],-4.4+i*2.2,2.1,96.78);
+box(2.8,2,.35,wood,7,1.2,95);box(3,.15,.5,gold,7,2.25,95);
 function tree(x,z,s=1){const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.22*s,.34*s,2.2*s,7),wood);trunk.position.set(x,1.1*s,z);trunk.castShadow=true;scene.add(trunk);const crown=new THREE.Mesh(new THREE.IcosahedronGeometry(1.55*s,1),leaf);crown.position.set(x,2.6*s,z);crown.castShadow=true;scene.add(crown);}
-for(let i=0;i<55;i++){const x=(Math.random()-.5)*180,z=(Math.random()-.5)*180;if(Math.abs(x)<15||Math.abs(z)<15||places.some(p=>Math.abs(x-p.x)<15&&Math.abs(z-p.z)<15))continue;tree(x,z,.65+Math.random()*.7)}
+for(let i=0;i<18;i++){const x=(Math.random()-.5)*200,z=(Math.random()-.5)*200;if(Math.abs(x)<17||Math.abs(z)<17||places.some(p=>Math.abs(x-p.x)<15&&Math.abs(z-p.z)<15))continue;tree(x,z,.55+Math.random()*.45)}
 // Greenhouse glass shell and cultivation beds
 const ghx=-34,ghz=-27;box(16,.15,13,dark,ghx,1.1,ghz);for(let z=-5;z<=5;z+=10)box(16,5,.12,glass,ghx,3.5,ghz+z);for(let x=-8;x<=8;x+=16)box(.12,5,13,glass,ghx+x,3.5,ghz);const roofG=box(16,.16,13,glass,ghx,6,ghz);roofG.material.side=THREE.DoubleSide;
 const beds=[];for(let r=0;r<3;r++)for(let c=0;c<4;c++){const x=ghx-5.4+c*3.6,z=ghz-3.6+r*3.6;box(2.4,.35,1.7,wood,x,.8,z);beds.push({x,z,plantedAt:0,mesh:null});}
@@ -82,7 +109,7 @@ for(const x of [-.23,.23]){const boot=new THREE.Mesh(new THREE.BoxGeometry(.34,.
 const belt=new THREE.Mesh(new THREE.BoxGeometry(.72,.1,.48),dark);belt.position.set(0,.86,0);char.add(belt);
 scene.add(char);
 const vehicle=new THREE.Group();const chassis=new THREE.Mesh(new THREE.BoxGeometry(2.2,.65,4),green);chassis.position.y=.8;chassis.castShadow=true;vehicle.add(chassis);const cab=new THREE.Mesh(new THREE.BoxGeometry(1.8,.9,1.7),glass);cab.position.set(0,1.52,-.3);vehicle.add(cab);for(const x of [-.95,.95])for(const z of [-1.35,1.35]){const w=new THREE.Mesh(new THREE.CylinderGeometry(.38,.38,.22,16),dark);w.rotation.z=Math.PI/2;w.position.set(x,.48,z);vehicle.add(w)}vehicle.position.set(4,0,6);scene.add(vehicle);
-const state={cash:2500,rep:0,harvest:0,seeds:5,inventory:0,level:1,upgrade:0,planted:0,vehicle:false,location:'Main Street'};
+const state={cash:2500,rep:0,harvest:0,seeds:5,inventory:0,level:1,upgrade:0,planted:0,vehicle:false,location:'Main Street',vehicleUpgrade:0,venueVisits:0,communityJobs:0};
 function load(){try{const s=JSON.parse(localStorage.getItem('ict-save')||'null');if(s){const savedBeds=s.beds;delete s.beds;Object.assign(state,s);if(Array.isArray(savedBeds))savedBeds.forEach((plantedAt,i)=>{if(beds[i])beds[i].plantedAt=Number(plantedAt)||0;});}}catch{}}
 function save(){try{localStorage.setItem('ict-save',JSON.stringify({...state,vehicle:false,beds:beds.map(b=>b.plantedAt)}));toast('Progress saved on this device.')}catch{toast('Save unavailable in this browser session.')}}
 load();updateBeds();
@@ -99,6 +126,12 @@ if(p.label==='GREENHOUSE'){const empty=beds.filter(b=>!b.plantedAt).length,ready
 if(p.label==='DISPENSARY'){modal('Preroll Dispensary',`Sell harvested inventory. Available: ${state.inventory} units. Market price: $18 per unit.`,[{label:'Sell all inventory',primary:true,run:()=>{if(!state.inventory)return toast('Nothing to sell yet.');const n=state.inventory;state.cash+=n*18;state.inventory=0;state.rep+=Math.ceil(n/5);state.level=1+Math.floor(state.rep/25);toast(`Sold ${n} units for $${n*18}.`)}},{label:'Sell 10 units — $180',run:()=>{if(state.inventory<10)return toast('Need 10 units.');state.inventory-=10;state.cash+=180;state.rep+=2;state.level=1+Math.floor(state.rep/25);toast('Sale complete: $180 added.')}}])}
 if(p.label==='WAREHOUSE'){modal('Supply Warehouse',`Seeds: ${state.seeds} • Inventory: ${state.inventory}. Stock up before returning to the greenhouse.`,[{label:'Buy 10 seeds — $450',primary:true,disabled:state.cash<450,run:()=>{state.cash-=450;state.seeds+=10;toast('10 seeds purchased.')}},{label:'Buy 5 seeds — $250',disabled:state.cash<250,run:()=>{state.cash-=250;state.seeds+=5;toast('5 seeds purchased.')}}])}
 if(p.label==='HEADQUARTERS'){modal('Tycoon Headquarters',`Level ${state.level} • Reputation ${state.rep} • Upgrade tier ${state.upgrade}. Upgrade your operation for a permanent boost.`,[{label:'Upgrade operation — $1,000',primary:true,disabled:state.cash<1000,run:()=>{state.cash-=1000;state.upgrade++;state.level++;state.rep+=5;toast('Upgrade complete. Your operation levels up!')}},{label:'Claim daily business grant — $300',disabled:state.upgrade<1,run:()=>{state.cash+=300;toast('Business grant claimed.')}}])}
+if(p.label==='CORNER STORE'){modal('24/7 Corner Store',`Neighborhood essentials. Cash: ${state.cash.toLocaleString()} • Seeds: ${state.seeds}.`,[{label:'Buy 5 seeds — $225',primary:true,disabled:state.cash<225,run:()=>{state.cash-=225;state.seeds+=5;toast('Corner store order: 5 seeds added.')}},{label:'Buy 10 seeds — $420',disabled:state.cash<420,run:()=>{state.cash-=420;state.seeds+=10;toast('10 seeds added.')}}])}
+if(p.label==='AUTO SHOP'){modal('Downtown Auto Works',`Vehicle performance tier: ${state.vehicleUpgrade}. Upgrade your pickup for faster city travel.`,[{label:'Engine tune — $750',primary:true,disabled:state.cash<750,run:()=>{state.cash-=750;state.vehicleUpgrade++;toast('Engine tuned. Your truck is quicker.')}},{label:'Street reputation decal — $300',disabled:state.cash<300,run:()=>{state.cash-=300;state.rep+=5;toast('Fresh city livery. +5 reputation.')}}])}
+if(p.label==='CITY BANK'){modal('City Bank',`Business account • Cash on hand: ${state.cash.toLocaleString()} • Reputation: ${state.rep}.`,[{label:'Small business credit — +$500 / repay $650',primary:true,disabled:state.bankLoan,run:()=>{state.cash+=500;state.bankLoan=true;toast('Credit issued. Repay $650 at the bank.')}},{label:'Repay business credit — $650',disabled:!state.bankLoan||state.cash<650,run:()=>{state.cash-=650;state.bankLoan=false;state.rep+=3;toast('Credit repaid. +3 reputation.')}}])}
+if(p.label==='APARTMENTS'){modal('The Lofts',`Your neighborhood base. Level ${state.level} • Reputation ${state.rep}. The city is growing around you.`,[{label:'Community networking — $150',primary:true,disabled:state.cash<150,run:()=>{state.cash-=150;state.rep+=3;toast('Met local operators. +3 reputation.')}},{label:'Rest and reset',run:()=>toast('You take a breather and head back out.')}}])}
+if(p.label==='MUSIC VENUE'){modal('UNDERGROUND LIVE',`Independent music venue • Street reputation: ${state.rep}. Support a local show and meet the neighborhood.`,[{label:'Sponsor tonight’s show — $250',primary:true,disabled:state.cash<250,run:()=>{state.cash-=250;state.rep+=8;state.venueVisits++;toast('Show sponsored. +8 street reputation.')}},{label:'Open mic networking — $100',disabled:state.cash<100,run:()=>{state.cash-=100;state.rep+=3;toast('You made new connections. +3 reputation.')}}])}
+if(p.label==='COMMUNITY HUB'){modal('Neighborhood Community Hub',`Local contract: deliver 20 inventory units to support a community event. Progress: ${Math.min(20,state.communityJobs||0)}/20.`,[{label:'Complete delivery — earn $500 + 10 rep',primary:true,disabled:state.inventory<20||state.communityJobs>=20,run:()=>{state.inventory-=20;state.communityJobs=20;state.cash+=500;state.rep+=10;toast('Community contract completed. +$500 and +10 reputation.')}},{label:'Volunteer — $100 donation, +4 rep',disabled:state.cash<100,run:()=>{state.cash-=100;state.rep+=4;toast('Thanks for supporting the neighborhood. +4 reputation.')}}])}
 }
 function nearestPlace(){let best=null,dist=Infinity;places.forEach(p=>{const d=Math.hypot(char.position.x-p.x,char.position.z-p.z);if(d<dist){dist=d;best=p}});return dist<13?best:null}
 let keys={},yaw=0,pitch=.22,drag=false,lastX=0,lastY=0,velY=0,onGround=true;const forward=new THREE.Vector3(),right=new THREE.Vector3();
@@ -114,7 +147,7 @@ zone.addEventListener('pointerdown',e=>{stickOn=true;zone.setPointerCapture(e.po
 $('helpBtn').onclick=()=>$('helpModal').classList.remove('hidden');$('closeHelp').onclick=()=>$('helpModal').classList.add('hidden');$('closeAction').onclick=()=>$('actionModal').classList.add('hidden');$('saveBtn').onclick=save;$('exitBtn').onclick=()=>location.href='/';
 const clock=new THREE.Clock();let promptPlace=null;
 function update(dt){const moving=state.vehicle?vehicle:char;let ix=(keys.KeyD?1:0)-(keys.KeyA?1:0)+stick.x,iz=(keys.KeyS?1:0)-(keys.KeyW?1:0)+stick.y;const mag=Math.hypot(ix,iz);if(mag>1){ix/=mag;iz/=mag}
-const speed=state.vehicle?17:(keys.ShiftLeft||keys.ShiftRight?10:6.5);
+const speed=state.vehicle?17+state.vehicleUpgrade*2:(keys.ShiftLeft||keys.ShiftRight?10:6.5);
 if(state.vehicle){const dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));const side=new THREE.Vector3(dir.z,0,-dir.x);vehicle.position.addScaledVector(dir,-iz*speed*dt);vehicle.position.addScaledVector(side,ix*speed*.75*dt);vehicle.rotation.y=yaw+Math.PI;vehicle.position.x=THREE.MathUtils.clamp(vehicle.position.x,-95,95);vehicle.position.z=THREE.MathUtils.clamp(vehicle.position.z,-95,95);}
 else{const dir=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));const side=new THREE.Vector3(dir.z,0,-dir.x);char.position.addScaledVector(dir,-iz*speed*dt);char.position.addScaledVector(side,ix*speed*.75*dt);char.position.x=THREE.MathUtils.clamp(char.position.x,-105,105);char.position.z=THREE.MathUtils.clamp(char.position.z,-105,105);if(mag>.08){char.rotation.y=Math.atan2(ix,-iz)+yaw;const gait=Math.sin(performance.now()*.012*(keys.ShiftLeft||keys.ShiftRight?1.45:1));leftArm.rotation.x=gait*.62;rightArm.rotation.x=-gait*.62;leftLeg.rotation.x=-gait*.58;rightLeg.rotation.x=gait*.58;torso.position.y=1.2+Math.abs(gait)*.035;}else{leftArm.rotation.x*=.78;rightArm.rotation.x*=.78;leftLeg.rotation.x*=.78;rightLeg.rotation.x*=.78;torso.position.y=THREE.MathUtils.lerp(torso.position.y,1.2,.2);}velY-=20*dt;char.position.y+=velY*dt;if(char.position.y<=0){char.position.y=0;velY=0;onGround=true;}}
 const target=state.vehicle?vehicle.position:char.position;const back=new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch)+.22,Math.cos(yaw)*Math.cos(pitch)).multiplyScalar(state.vehicle?11:8);const desired=target.clone().add(new THREE.Vector3(0,state.vehicle?4.3:3.3,0)).add(back);camera.position.lerp(desired,1-Math.pow(.001,dt));camera.lookAt(target.x,target.y+1.2,target.z);
