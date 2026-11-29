@@ -6,40 +6,67 @@ const {Pool}=require('pg');
 const cookieParser=require('cookie-parser');
 const {spawn}=require('child_process');
 
-// Lightweight in-memory rate limiting for auth endpoints. For a single Render instance this
-// provides a useful abuse floor without adding another dependency; use an external limiter
-// when horizontally scaling the API.
-const authHits=new Map();
-function rateLimitAuth(req,res,next){
- const key=(req.ip||'unknown')+'|'+req.path, now=Date.now(), windowMs=15*60*1000, max=25;
- const item=authHits.get(key);
- if(!item||now-item.start>windowMs){authHits.set(key,{start:now,count:1});return next()}
- item.count++;
- if(item.count>max)return res.status(429).json({error:'Too many attempts. Please try again later.'});
- next();
+// Rate limits are coordinated through PostgreSQL across app instances. A bounded
+// in-process fallback is retained only during database startup/failure.
+const localRateLimits=new Map();
+function rateLimiter({windowMs,max,keySuffix,message}){
+ return async function(req,res,next){
+  const rawKey=(req.ip||'unknown')+'|'+keySuffix+'|'+(keySuffix==='auth'?req.path:'all');
+  const key=crypto.createHash('sha256').update(rawKey).digest('hex');
+  try{
+   if(pool){
+    const result=await pool.query(`
+     INSERT INTO request_rate_limits(bucket_key,window_start,hits)
+     VALUES($1,now(),1)
+     ON CONFLICT(bucket_key) DO UPDATE SET
+      hits=CASE WHEN request_rate_limits.window_start <= now()-($2 * interval '1 millisecond') THEN 1 ELSE request_rate_limits.hits+1 END,
+      window_start=CASE WHEN request_rate_limits.window_start <= now()-($2 * interval '1 millisecond') THEN now() ELSE request_rate_limits.window_start END
+     RETURNING hits
+    `,[key,windowMs]);
+    if(result.rows[0].hits>max)return res.status(429).json({error:message});
+   }else{
+    const now=Date.now(),item=localRateLimits.get(key);
+    if(!item||now-item.start>windowMs)localRateLimits.set(key,{start:now,count:1});
+    else if(++item.count>max)return res.status(429).json({error:message});
+    if(localRateLimits.size>10000){for(const [k,v] of localRateLimits)if(now-v.start>windowMs)localRateLimits.delete(k);}
+   }
+   next();
+  }catch(error){next(error)}
+ };
 }
-function rateLimitWrites(req,res,next){
- const key=(req.ip||'unknown')+'|write',now=Date.now(),windowMs=60*1000,max=60,item=authHits.get(key);
- if(!item||now-item.start>windowMs){authHits.set(key,{start:now,count:1});return next()}
- item.count++;if(item.count>max)return res.status(429).json({error:'Too many requests. Please slow down.'});next();
-}
-setInterval(()=>{const cutoff=Date.now()-30*60*1000;for(const [k,v] of authHits)if(v.start<cutoff)authHits.delete(k)},10*60*1000).unref();
+const rateLimitAuth=rateLimiter({windowMs:15*60*1000,max:12,keySuffix:'auth',message:'Too many attempts. Please try again later.'});
+const rateLimitWrites=rateLimiter({windowMs:60*1000,max:30,keySuffix:'write',message:'Too many requests. Please slow down.'});
+const rateLimitAnonymousTags=rateLimiter({windowMs:60*1000,max:8,keySuffix:'anonymous-canvas',message:'Please wait a moment before adding another note.'});
 
 const app=express();
+const helmet=require('helmet');
+app.disable('x-powered-by');
 app.set('trust proxy',1);
+app.use(helmet({
+ contentSecurityPolicy:{directives:{
+  defaultSrc:["'none'"],baseUri:["'none'"],frameAncestors:["'none'"],formAction:["'none'"]
+ }},
+ hsts:{maxAge:31536000,includeSubDomains:false,preload:false}
+}));
 const PORT=process.env.PORT||3000;
 const ORIGIN=process.env.ALLOWED_ORIGIN||'https://preroll.org';
 const DATABASE_URL=process.env.DATABASE_URL;
 
 if(!DATABASE_URL) console.warn('DATABASE_URL is not configured; strain catalog will use its live-source fallback.');
 
-let pool=DATABASE_URL?new Pool({connectionString:DATABASE_URL,ssl:process.env.NODE_ENV==='production'?{rejectUnauthorized:false}:false}):null;
+let pool=DATABASE_URL?new Pool({connectionString:DATABASE_URL,ssl:process.env.NODE_ENV==='production'?{rejectUnauthorized:true}:false}):null;
 
 app.use(cors({origin:ORIGIN,credentials:true,methods:['GET','POST'],allowedHeaders:['Content-Type']}));
-app.use(express.json({limit:'50kb'}));
+app.use(express.json({limit:'50kb',strict:true}));
 app.use((req,res,next)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(),microphone=(),geolocation=()');next()});
 app.use(cookieParser());
-app.use((req,res,next)=>{if(['POST','PUT','PATCH','DELETE'].includes(req.method)){if(!req.headers.origin||req.headers.origin!==ORIGIN)return res.status(403).json({error:'Origin not allowed'});}next();});
+app.use((req,res,next)=>{
+ if(['POST','PUT','PATCH','DELETE'].includes(req.method)){
+  if(!req.headers.origin||req.headers.origin!==ORIGIN)return res.status(403).json({error:'Origin not allowed'});
+  if(!req.is('application/json'))return res.status(415).json({error:'Content-Type must be application/json'});
+ }
+ next();
+});
 
 const cookie={httpOnly:true,secure:true,sameSite:'none',path:'/',maxAge:7*24*60*60*1000};
 const publicUser=u=>({id:u.id,username:u.username,email:u.email});
@@ -141,6 +168,10 @@ async function init(){
   id UUID PRIMARY KEY, user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash TEXT UNIQUE NOT NULL, expires_at TIMESTAMPTZ NOT NULL
  )`);
+ await pool.query(`CREATE TABLE IF NOT EXISTS request_rate_limits(
+  bucket_key CHAR(64) PRIMARY KEY, window_start TIMESTAMPTZ NOT NULL, hits INTEGER NOT NULL CHECK(hits >= 0)
+ )`);
+ await pool.query('CREATE INDEX IF NOT EXISTS idx_request_rate_limits_window ON request_rate_limits(window_start)');
  await pool.query(`CREATE TABLE IF NOT EXISTS posts(
   id BIGSERIAL PRIMARY KEY, title VARCHAR(90) NOT NULL, category VARCHAR(40) NOT NULL,
   body VARCHAR(1000) NOT NULL, author VARCHAR(24) NOT NULL, likes INTEGER NOT NULL DEFAULT 0,
@@ -675,12 +706,6 @@ app.get('/api/reviews',async(req,res,next)=>{if(!pool)return res.json([]);try{co
 app.post('/api/reviews',rateLimitWrites,auth,async(req,res,next)=>{try{const vals=['overall','burn','flavor','value'].map(k=>Number(req.body?.[k]));if(vals.some(v=>!Number.isInteger(v)||v<1||v>5))return res.status(400).json({error:'Scores must be 1 through 5.'});const strain=String(req.body?.strain||'').slice(0,80),text=String(req.body?.text||'').trim().slice(0,600);if(!strain||!text)return res.status(400).json({error:'Strain and review text required'});const q=await pool.query('INSERT INTO reviews(strain,author,text,overall,burn,flavor,value) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,strain,author,text,overall,burn,flavor,value,EXTRACT(EPOCH FROM created_at)*1000 AS created',[strain,req.user.username,text,...vals]);res.status(201).json(q.rows[0])}catch(e){next(e)}});
 
 
-const anonymousTagHits=new Map();
-function rateLimitAnonymousTags(req,res,next){
- const key=(req.ip||'unknown')+'|anonymous-canvas',now=Date.now(),windowMs=60*1000,max=8,item=anonymousTagHits.get(key);
- if(!item||now-item.start>windowMs){anonymousTagHits.set(key,{start:now,count:1});return next()}
- item.count++;if(item.count>max)return res.status(429).json({error:'Please wait a moment before adding another note.'});next();
-}
 app.get('/api/cannabis-anonymous/tags',async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:'The anonymous canvas database is temporarily unavailable.'});
  try{
