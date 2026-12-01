@@ -1,0 +1,51 @@
+name: Security checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    name: Audit server dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - name: Generate a temporary lockfile for audit
+        run: npm install --package-lock-only --ignore-scripts --no-audit
+      - name: Install without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Check server JavaScript syntax
+        run: node --check server.js && node --check strain-sync.js && node --check strain-profile-sync.js
+
+  codeql:
+    name: CodeQL JavaScript security analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+      - uses: github/codeql-action/autobuild@v3
+      - uses: github/codeql-action/analyze@v3
