@@ -746,19 +746,6 @@ app.use((err,req,res,next)=>{
  res.status(status).json({error:status===413?'Request body is too large.':status===400?'Invalid request body.':'Server error'});
 });
 init().then(async()=>{
- if(pool){
-  try{
-   await pool.query('ALTER ROLE CURRENT_USER NOCREATEDB NOCREATEROLE');
-   const role=await pool.query('SELECT rolcreatedb,rolcreaterole,rolsuper FROM pg_roles WHERE rolname=current_user');
-   if(role.rowCount&& !role.rows[0].rolcreatedb && !role.rows[0].rolcreaterole && !role.rows[0].rolsuper){
-    console.log('Database application role is restricted: no CREATEDB, CREATEROLE, or SUPERUSER');
-   }else{
-    console.warn('Database application role still has elevated privileges; restrict it through the database administrator.');
-   }
-  }catch(err){
-   console.warn('Could not automatically remove excess database role privileges:',err.message);
-  }
- }
  const server=app.listen(PORT,()=>console.log('Preroll.org API listening on '+PORT));
   server.requestTimeout=30000;
   server.headersTimeout=15000;
