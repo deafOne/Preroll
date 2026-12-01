@@ -8,7 +8,11 @@ if (!DATABASE_URL) throw new Error('DATABASE_URL is required');
 
 const pool = new Pool({
   connectionString: DATABASE_URL,
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+  // Respect the database connection string's TLS settings; never disable certificate checks here.
+  max: 5,
+  idleTimeoutMillis: 30000,
+  statement_timeout: 10000,
+  query_timeout: 15000,
   connectionTimeoutMillis: 15000
 });
 const SOURCES = [
