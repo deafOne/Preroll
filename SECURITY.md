@@ -24,6 +24,15 @@ Do not publish exploit details, credentials, session cookies, personal data, or 
 - Use an edge/WAF rate limiter shared across instances if the API is horizontally scaled. The in-process limiter is per instance and is not a substitute for a distributed limiter.
 - Review GitHub Actions findings and npm audit output, then update affected packages and redeploy.
 
+## Verified infrastructure findings (2026-12-01)
+
+The active Render Postgres instance used by the current API was checked during the security review:
+- Its IP allow list includes `0.0.0.0/0`, which permits connection attempts from any IPv4 address. Remove this public allow-list entry and retain the internal Render connection path for the web and cron services.
+- The application database role is not a PostgreSQL superuser, but it currently has both `CREATEDB` and `CREATEROLE`. Replace it with a least-privilege application role or revoke these unneeded attributes using an appropriately privileged database administrator. The app currently performs table creation/alteration during startup, so plan the required schema privileges before changing roles.
+- TLS was active for the database connection checked during this review.
+
+These are outstanding infrastructure actions; they are not changed by a GitHub code commit.
+
 ## Scope
 
 These controls reduce known attack surfaces; they do not guarantee that the site is free of vulnerabilities. Production security requires successful dependency scans, deployment verification, database permission review, and testing against the live service.
