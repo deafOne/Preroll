@@ -19,7 +19,7 @@ Do not publish exploit details, credentials, session cookies, personal data, or 
 - Keep `DATABASE_URL` and any database credentials only in Render's secret environment variables. Never commit them, print them, or expose them to browser code.
 - Use a dedicated PostgreSQL application role with only the privileges needed by the API and sync jobs. Do not use a database superuser for the public web service.
 - Restrict database network access to the application and job services. Prefer a private/internal database connection.
-- Configure TLS verification for PostgreSQL using the database provider's trusted CA when the provider supplies one. Do not add `rejectUnauthorized: false`.
+- Use Render's internal connection string for same-region services. Render's internal Postgres network is private and does not require TLS; external database connections must require TLS. Do not add `rejectUnauthorized: false` blindly.
 - Enable GitHub private vulnerability reporting and secret scanning/push protection in repository settings where available.
 - Use an edge/WAF rate limiter shared across instances if the API is horizontally scaled. The in-process limiter is per instance and is not a substitute for a distributed limiter.
 - Review GitHub Actions findings and npm audit output, then update affected packages and redeploy.
@@ -29,7 +29,7 @@ Do not publish exploit details, credentials, session cookies, personal data, or 
 The active Render Postgres instance used by the current API was checked during the security review:
 - Its IP allow list includes `0.0.0.0/0`, which permits connection attempts from any IPv4 address. Remove this public allow-list entry and retain the internal Render connection path for the web and cron services.
 - The application database role is not a PostgreSQL superuser, but it currently has both `CREATEDB` and `CREATEROLE`. Replace it with a least-privilege application role or revoke these unneeded attributes using an appropriately privileged database administrator. The app currently performs table creation/alteration during startup, so plan the required schema privileges before changing roles.
-- TLS was active for the database connection checked during this review.
+- The application sessions observed during this review used private Render 10.x addresses and no TLS. The separate external inspection session used TLS. Render documents internal connections as private-network traffic (TLS optional) and external connections as TLS-required.
 
 These are outstanding infrastructure actions; they are not changed by a GitHub code commit.
 
