@@ -40,9 +40,6 @@ let pool=DATABASE_URL?new Pool({
  query_timeout:15000
 }):null;
 
-app.use(cors({origin(origin,callback){if(!origin||ORIGINS.has(origin))return callback(null,true);return callback(null,false);},credentials:true,methods:['GET','POST','OPTIONS'],allowedHeaders:['Content-Type']}));
-app.use(express.json({limit:'32kb',strict:true,parameterLimit:50}));
-app.use(cookieParser());
 app.use((req,res,next)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
@@ -53,8 +50,11 @@ app.use((req,res,next)=>{
  if(req.secure||req.get('x-forwarded-proto')==='https')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
  next();
 });
-app.use('/api',rateLimitApi);
+app.use(cors({origin(origin,callback){if(!origin||ORIGINS.has(origin))return callback(null,true);return callback(null,false);},credentials:true,methods:['GET','POST','OPTIONS'],allowedHeaders:['Content-Type']}));
 app.use((req,res,next)=>{if(['POST','PUT','PATCH','DELETE'].includes(req.method)){const origin=req.get('origin');if(!origin||!ORIGINS.has(origin))return res.status(403).json({error:'Origin not allowed'});}next();});
+app.use('/api',rateLimitApi);
+app.use(express.json({limit:'32kb',strict:true}));
+app.use(cookieParser());
 
 const cookie={httpOnly:true,secure:true,sameSite:'none',path:'/',maxAge:7*24*60*60*1000};
 const publicUser=u=>({id:u.id,username:u.username,email:u.email});
