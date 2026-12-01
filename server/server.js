@@ -6,40 +6,54 @@ const {Pool}=require('pg');
 const cookieParser=require('cookie-parser');
 const {spawn}=require('child_process');
 
-// Lightweight in-memory rate limiting for auth endpoints. For a single Render instance this
-// provides a useful abuse floor without adding another dependency; use an external limiter
-// when horizontally scaling the API.
-const authHits=new Map();
-function rateLimitAuth(req,res,next){
- const key=(req.ip||'unknown')+'|'+req.path, now=Date.now(), windowMs=15*60*1000, max=25;
- const item=authHits.get(key);
- if(!item||now-item.start>windowMs){authHits.set(key,{start:now,count:1});return next()}
+// Per-process abuse controls. Use a shared edge limiter when running multiple instances.
+const requestHits=new Map();
+function rateLimitWindow(req,res,next,{key='api',windowMs=60*1000,max=120,message='Too many requests. Please slow down.'}={}){
+ const now=Date.now(),id=(req.ip||'unknown')+'|'+key;
+ let item=requestHits.get(id);
+ if(!item||now-item.start>=windowMs){item={start:now,count:0};requestHits.set(id,item);}
  item.count++;
- if(item.count>max)return res.status(429).json({error:'Too many attempts. Please try again later.'});
+ if(item.count>max)return res.status(429).set('Retry-After',String(Math.max(1,Math.ceil((item.start+windowMs-now)/1000)))).json({error:message});
  next();
 }
-function rateLimitWrites(req,res,next){
- const key=(req.ip||'unknown')+'|write',now=Date.now(),windowMs=60*1000,max=60,item=authHits.get(key);
- if(!item||now-item.start>windowMs){authHits.set(key,{start:now,count:1});return next()}
- item.count++;if(item.count>max)return res.status(429).json({error:'Too many requests. Please slow down.'});next();
-}
-setInterval(()=>{const cutoff=Date.now()-30*60*1000;for(const [k,v] of authHits)if(v.start<cutoff)authHits.delete(k)},10*60*1000).unref();
+const rateLimitApi=(req,res,next)=>rateLimitWindow(req,res,next,{key:'api',max:180});
+const rateLimitAuth=(req,res,next)=>rateLimitWindow(req,res,next,{key:'auth:'+req.path,windowMs:15*60*1000,max:12,message:'Too many authentication attempts. Please try again later.'});
+const rateLimitWrites=(req,res,next)=>rateLimitWindow(req,res,next,{key:'write',max:30});
+setInterval(()=>{const cutoff=Date.now()-30*60*1000;for(const [k,v] of requestHits)if(v.start<cutoff)requestHits.delete(k);if(requestHits.size>10000){const oldest=[...requestHits.entries()].sort((a,b)=>a[1].start-b[1].start).slice(0,requestHits.size-8000);for(const [k] of oldest)requestHits.delete(k)}},5*60*1000).unref();
 
 const app=express();
-app.set('trust proxy',1);
+app.set('trust proxy',1); // Render terminates TLS at one trusted proxy hop.
+app.disable('x-powered-by');
 const PORT=process.env.PORT||3000;
-const ORIGIN=process.env.ALLOWED_ORIGIN||'https://preroll.org';
+const ORIGINS=new Set((process.env.ALLOWED_ORIGIN||'https://preroll.org').split(',').map(x=>x.trim()).filter(Boolean));
 const DATABASE_URL=process.env.DATABASE_URL;
 
 if(!DATABASE_URL) console.warn('DATABASE_URL is not configured; strain catalog will use its live-source fallback.');
 
-let pool=DATABASE_URL?new Pool({connectionString:DATABASE_URL,ssl:process.env.NODE_ENV==='production'?{rejectUnauthorized:false}:false}):null;
+let pool=DATABASE_URL?new Pool({
+ connectionString:DATABASE_URL,
+ max:10,
+ idleTimeoutMillis:30000,
+ connectionTimeoutMillis:5000,
+ statement_timeout:10000,
+ query_timeout:15000
+}):null;
 
-app.use(cors({origin:ORIGIN,credentials:true,methods:['GET','POST'],allowedHeaders:['Content-Type']}));
-app.use(express.json({limit:'50kb'}));
-app.use((req,res,next)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('X-Frame-Options','DENY');res.setHeader('Permissions-Policy','camera=(),microphone=(),geolocation=()');next()});
+app.use(cors({origin(origin,callback){if(!origin||ORIGINS.has(origin))return callback(null,true);return callback(new Error('Origin not allowed'));},credentials:true,methods:['GET','POST','OPTIONS'],allowedHeaders:['Content-Type']}));
+app.use(express.json({limit:'32kb',strict:true,parameterLimit:50}));
 app.use(cookieParser());
-app.use((req,res,next)=>{if(['POST','PUT','PATCH','DELETE'].includes(req.method)){if(!req.headers.origin||req.headers.origin!==ORIGIN)return res.status(403).json({error:'Origin not allowed'});}next();});
+app.use((req,res,next)=>{
+ res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
+ res.setHeader('X-Frame-Options','DENY');
+ res.setHeader('Permissions-Policy','camera=(),microphone=(),geolocation=()');
+ res.setHeader('Cross-Origin-Resource-Policy','same-site');
+ res.setHeader('Cache-Control','no-store');
+ if(req.secure||req.get('x-forwarded-proto')==='https')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
+ next();
+});
+app.use('/api',rateLimitApi);
+app.use((req,res,next)=>{if(['POST','PUT','PATCH','DELETE'].includes(req.method)){const origin=req.get('origin');if(!origin||!ORIGINS.has(origin))return res.status(403).json({error:'Origin not allowed'});}next();});
 
 const cookie={httpOnly:true,secure:true,sameSite:'none',path:'/',maxAge:7*24*60*60*1000};
 const publicUser=u=>({id:u.id,username:u.username,email:u.email});
@@ -60,9 +74,13 @@ async function fetchText(url){
  return r.text();
 }
 async function fetchJson(url,options={}){
- const r=await fetch(url,{...options,headers:{Accept:'application/json',...(options.headers||{})}});
+ const r=await fetch(url,{signal:AbortSignal.timeout(15000),...options,headers:{Accept:'application/json',...(options.headers||{})}});
  if(!r.ok)throw new Error('Upstream returned '+r.status);
- return r.json();
+ const length=Number(r.headers.get('content-length')||0);
+ if(length>12*1024*1024)throw new Error('Upstream response exceeded the size limit');
+ const body=await r.text();
+ if(body.length>12*1024*1024)throw new Error('Upstream response exceeded the size limit');
+ return JSON.parse(body);
 }
 function xmlText(v=''){return v.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ').replace(/&#(x[0-9a-f]+|\d+);/gi,(_,n)=>{const code=n.toLowerCase().startsWith('x')?parseInt(n.slice(1),16):parseInt(n,10);return Number.isFinite(code)?String.fromCodePoint(code):''}).replace(/&(amp|quot|apos|lt|gt|nbsp);/gi,(_,n)=>({amp:'&',quot:'"',apos:"'",lt:'<',gt:'>',nbsp:' '}[n.toLowerCase()]||'')).replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim()}
 async function parseRssFeed(url,source){
@@ -328,7 +346,8 @@ function strainProfileCoverage(rows){
 }
 app.get('/api/strains',async(req,res,next)=>{
  const q=String(req.query.q||'').trim().toLowerCase();
- const limit=Math.min(20000,Math.max(1,Number(req.query.limit)||100));
+ const requestedLimit=Number.parseInt(req.query.limit,10);
+ const limit=Number.isInteger(requestedLimit)?Math.min(2000,Math.max(1,requestedLimit)):100;
  if(!pool)return res.json(readStaticStrainCatalog(q,limit));
  try{
   const pattern=q?('%'+q+'%'):null;
@@ -648,7 +667,7 @@ app.get('/api/media-network/overview',async(req,res)=>{
 app.post('/api/signup',rateLimitAuth,async(req,res,next)=>{if(!pool)return res.status(503).json({error:'Database connection is pending.'});
  try{
   const username=String(req.body?.username||'').trim(),email=String(req.body?.email||'').trim().toLowerCase(),password=String(req.body?.password||'');
-  if(!/^[A-Za-z0-9_]{3,24}$/.test(username)||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<12)return res.status(400).json({error:'Enter a valid username, email, and password of at least 12 characters.'});
+  if(!/^[A-Za-z0-9_]{3,24}$/.test(username)||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||password.length<12||Buffer.byteLength(password,'utf8')>128)return res.status(400).json({error:'Enter a valid username, email, and password between 12 and 128 bytes.'});
   const exists=await pool.query('SELECT 1 FROM users WHERE email=$1 OR username=$2 LIMIT 1',[email,username]);
   if(exists.rowCount)return res.status(409).json({error:'That username or email is already registered.'});
   const user={id:crypto.randomUUID(),username,email,password_hash:await bcrypt.hash(password,12)};
@@ -659,6 +678,7 @@ app.post('/api/signup',rateLimitAuth,async(req,res,next)=>{if(!pool)return res.s
 app.post('/api/login',rateLimitAuth,async(req,res,next)=>{if(!pool)return res.status(503).json({error:'Database connection is pending.'});
  try{
   const email=String(req.body?.email||'').trim().toLowerCase(),password=String(req.body?.password||'');
+  if(!email||email.length>254||!password||Buffer.byteLength(password,'utf8')>128)return res.status(400).json({error:'Invalid login details.'});
   const q=await pool.query('SELECT * FROM users WHERE email=$1',[email]),user=q.rows[0];
   if(!user||!(await bcrypt.compare(password,user.password_hash)))return res.status(401).json({error:'Invalid email or password'});
   await createSession(user.id,res);res.json({user:publicUser(user)});
@@ -667,19 +687,16 @@ app.post('/api/login',rateLimitAuth,async(req,res,next)=>{if(!pool)return res.st
 app.get('/api/me',auth,(req,res)=>res.json({user:publicUser(req.user)}));
 app.post('/api/logout',rateLimitAuth,async(req,res,next)=>{if(!pool)return res.json({ok:true});try{const raw=req.cookies?.pr_session;if(raw)await pool.query('DELETE FROM sessions WHERE token_hash=$1',[hashToken(raw)]);res.clearCookie('pr_session',{httpOnly:true,secure:true,sameSite:'none',path:'/'});res.json({ok:true})}catch(e){next(e)}});
 
-app.get('/api/posts',async(req,res,next)=>{if(!pool)return res.json([]);try{const q=await pool.query('SELECT id,title,category,body,author,likes,EXTRACT(EPOCH FROM created_at)*1000 AS created FROM posts ORDER BY created_at DESC');res.json(q.rows)}catch(e){next(e)}});
+app.get('/api/posts',async(req,res,next)=>{if(!pool)return res.json([]);try{const requested=Number.parseInt(req.query.limit,10),limit=Number.isInteger(requested)?Math.min(200,Math.max(1,requested)):100;const q=await pool.query('SELECT id,title,category,body,author,likes,EXTRACT(EPOCH FROM created_at)*1000 AS created FROM posts ORDER BY created_at DESC LIMIT $1',[limit]);res.json(q.rows)}catch(e){next(e)}});
 app.post('/api/posts',rateLimitWrites,auth,async(req,res,next)=>{try{const title=String(req.body?.title||'').trim().slice(0,90),category=String(req.body?.category||'General').slice(0,40),body=String(req.body?.body||'').trim().slice(0,1000);if(!title||!body)return res.status(400).json({error:'Title and body required'});const q=await pool.query('INSERT INTO posts(title,category,body,author) VALUES($1,$2,$3,$4) RETURNING id,title,category,body,author,likes,EXTRACT(EPOCH FROM created_at)*1000 AS created',[title,category,body,req.user.username]);res.status(201).json(q.rows[0])}catch(e){next(e)}});
-app.post('/api/posts/:id/like',rateLimitWrites,async(req,res,next)=>{if(!pool)return res.status(503).json({error:'Database connection is pending.'});try{const q=await pool.query('UPDATE posts SET likes=likes+1 WHERE id=$1 RETURNING id,title,category,body,author,likes,EXTRACT(EPOCH FROM created_at)*1000 AS created',[req.params.id]);if(!q.rowCount)return res.status(404).json({error:'Not found'});res.json(q.rows[0])}catch(e){next(e)}});
+app.post('/api/posts/:id/like',rateLimitWrites,async(req,res,next)=>{if(!pool)return res.status(503).json({error:'Database connection is pending.'});const id=String(req.params.id||'');if(!/^[1-9][0-9]{0,17}$/.test(id))return res.status(400).json({error:'Invalid post ID.'});try{const q=await pool.query('UPDATE posts SET likes=likes+1 WHERE id=$1 RETURNING id,title,category,body,author,likes,EXTRACT(EPOCH FROM created_at)*1000 AS created',[id]);if(!q.rowCount)return res.status(404).json({error:'Not found'});res.json(q.rows[0])}catch(e){next(e)}});
 
-app.get('/api/reviews',async(req,res,next)=>{if(!pool)return res.json([]);try{const q=await pool.query('SELECT id,strain,author,text,overall,burn,flavor,value,EXTRACT(EPOCH FROM created_at)*1000 AS created FROM reviews ORDER BY created_at DESC');res.json(q.rows)}catch(e){next(e)}});
+app.get('/api/reviews',async(req,res,next)=>{if(!pool)return res.json([]);try{const requested=Number.parseInt(req.query.limit,10),limit=Number.isInteger(requested)?Math.min(200,Math.max(1,requested)):100;const q=await pool.query('SELECT id,strain,author,text,overall,burn,flavor,value,EXTRACT(EPOCH FROM created_at)*1000 AS created FROM reviews ORDER BY created_at DESC LIMIT $1',[limit]);res.json(q.rows)}catch(e){next(e)}});
 app.post('/api/reviews',rateLimitWrites,auth,async(req,res,next)=>{try{const vals=['overall','burn','flavor','value'].map(k=>Number(req.body?.[k]));if(vals.some(v=>!Number.isInteger(v)||v<1||v>5))return res.status(400).json({error:'Scores must be 1 through 5.'});const strain=String(req.body?.strain||'').slice(0,80),text=String(req.body?.text||'').trim().slice(0,600);if(!strain||!text)return res.status(400).json({error:'Strain and review text required'});const q=await pool.query('INSERT INTO reviews(strain,author,text,overall,burn,flavor,value) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,strain,author,text,overall,burn,flavor,value,EXTRACT(EPOCH FROM created_at)*1000 AS created',[strain,req.user.username,text,...vals]);res.status(201).json(q.rows[0])}catch(e){next(e)}});
 
 
-const anonymousTagHits=new Map();
 function rateLimitAnonymousTags(req,res,next){
- const key=(req.ip||'unknown')+'|anonymous-canvas',now=Date.now(),windowMs=60*1000,max=8,item=anonymousTagHits.get(key);
- if(!item||now-item.start>windowMs){anonymousTagHits.set(key,{start:now,count:1});return next()}
- item.count++;if(item.count>max)return res.status(429).json({error:'Please wait a moment before adding another note.'});next();
+ rateLimitWindow(req,res,next,{key:'anonymous-canvas',windowMs:60*1000,max:5,message:'Please wait before adding another note.'});
 }
 app.get('/api/cannabis-anonymous/tags',async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:'The anonymous canvas database is temporarily unavailable.'});
@@ -708,7 +725,13 @@ app.post('/api/cannabis-anonymous/tags',rateLimitAnonymousTags,async(req,res,nex
   res.status(201).json({tag:q.rows[0]});
  }catch(e){next(e)}
 });
-app.use((err,req,res,next)=>{console.error(err);res.status(500).json({error:'Server error'})});
+app.use((err,req,res,next)=>{
+ const status=Number.isInteger(err.status)&&err.status>=400&&err.status<600?err.status:500;
+ if(status>=500)console.error('API request failed:',req.method,req.path,err.message);
+ else console.warn('Rejected API request:',req.method,req.path,err.message);
+ if(res.headersSent)return next(err);
+ res.status(status).json({error:status===413?'Request body is too large.':status===400?'Invalid request body.':'Server error'});
+});
 init().then(async()=>{
  const server=app.listen(PORT,()=>console.log('Preroll.org API listening on '+PORT));
  if(pool&&process.env.STRAIN_SYNC_ON_EMPTY==='true'){
