@@ -39,7 +39,7 @@ let pool=DATABASE_URL?new Pool({
  query_timeout:15000
 }):null;
 
-app.use(cors({origin(origin,callback){if(!origin||ORIGINS.has(origin))return callback(null,true);return callback(new Error('Origin not allowed'));},credentials:true,methods:['GET','POST','OPTIONS'],allowedHeaders:['Content-Type']}));
+app.use(cors({origin(origin,callback){if(!origin||ORIGINS.has(origin))return callback(null,true);return callback(null,false);},credentials:true,methods:['GET','POST','OPTIONS'],allowedHeaders:['Content-Type']}));
 app.use(express.json({limit:'32kb',strict:true,parameterLimit:50}));
 app.use(cookieParser());
 app.use((req,res,next)=>{
@@ -734,6 +734,9 @@ app.use((err,req,res,next)=>{
 });
 init().then(async()=>{
  const server=app.listen(PORT,()=>console.log('Preroll.org API listening on '+PORT));
+  server.requestTimeout=30000;
+  server.headersTimeout=15000;
+  server.keepAliveTimeout=5000;
  if(pool&&process.env.STRAIN_SYNC_ON_EMPTY==='true'){
   try{
    const q=await pool.query('SELECT COUNT(*)::int AS count FROM strains');
