@@ -11,7 +11,10 @@ const requestHits=new Map();
 function rateLimitWindow(req,res,next,{key='api',windowMs=60*1000,max=120,message='Too many requests. Please slow down.'}={}){
  const now=Date.now(),id=(req.ip||'unknown')+'|'+key;
  let item=requestHits.get(id);
- if(!item||now-item.start>=windowMs){item={start:now,count:0};requestHits.set(id,item);}
+ if(!item||now-item.start>=windowMs){
+  if(!item&&requestHits.size>=10000)requestHits.delete(requestHits.keys().next().value);
+  item={start:now,count:0};requestHits.set(id,item);
+ }
  item.count++;
  if(item.count>max)return res.status(429).set('Retry-After',String(Math.max(1,Math.ceil((item.start+windowMs-now)/1000)))).json({error:message});
  next();
