@@ -19,6 +19,7 @@ function rateLimitWindow(req,res,next,{key='api',windowMs=60*1000,max=120,messag
 const rateLimitApi=(req,res,next)=>rateLimitWindow(req,res,next,{key:'api',max:180});
 const rateLimitAuth=(req,res,next)=>rateLimitWindow(req,res,next,{key:'auth:'+req.path,windowMs:15*60*1000,max:12,message:'Too many authentication attempts. Please try again later.'});
 const rateLimitWrites=(req,res,next)=>rateLimitWindow(req,res,next,{key:'write',max:30});
+const rateLimitProfile=(req,res,next)=>rateLimitWindow(req,res,next,{key:'profile-lookup',windowMs:60*1000,max:8,message:'Too many profile lookups. Please wait before trying again.'});
 setInterval(()=>{const cutoff=Date.now()-30*60*1000;for(const [k,v] of requestHits)if(v.start<cutoff)requestHits.delete(k);if(requestHits.size>10000){const oldest=[...requestHits.entries()].sort((a,b)=>a[1].start-b[1].start).slice(0,requestHits.size-8000);for(const [k] of oldest)requestHits.delete(k)}},5*60*1000).unref();
 
 const app=express();
@@ -61,17 +62,26 @@ const publicUser=u=>({id:u.id,username:u.username,email:u.email});
 
 const cache=new Map();
 function cached(key,ttl,value){
- const hit=cache.get(key);
- if(hit&&hit.expires>Date.now())return hit.value;
+ const now=Date.now(),hit=cache.get(key);
+ if(hit&&hit.expires>now)return hit.value;
+ if(hit)cache.delete(key);
+ if(cache.size>=1000){
+  for(const [entry,item] of cache)if(item.expires<=now)cache.delete(entry);
+  if(cache.size>=1000)cache.delete(cache.keys().next().value);
+ }
  const pending=Promise.resolve().then(value);
- cache.set(key,{expires:Date.now()+ttl,value:pending});
+ cache.set(key,{expires:now+ttl,value:pending});
  pending.catch(()=>cache.delete(key));
  return pending;
 }
 async function fetchText(url){
  const r=await fetch(url,{headers:{'User-Agent':'Preroll.org/1.0 (+https://preroll.org)','Accept':'application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.5'},signal:AbortSignal.timeout(12000)});
  if(!r.ok)throw new Error('Upstream returned '+r.status);
- return r.text();
+ const length=Number(r.headers.get('content-length')||0);
+ if(length>2*1024*1024)throw new Error('Upstream feed exceeded the size limit');
+ const body=await r.text();
+ if(body.length>2*1024*1024)throw new Error('Upstream feed exceeded the size limit');
+ return body;
 }
 async function fetchJson(url,options={}){
  const r=await fetch(url,{signal:AbortSignal.timeout(15000),...options,headers:{Accept:'application/json',...(options.headers||{})}});
@@ -345,9 +355,9 @@ function strainProfileCoverage(rows){
  return {complete,partial:rows.filter(row=>row.profile&&!(has(row.profile.thc)&&has(row.profile.terpenes))).length,unmatched:rows.length-complete-rows.filter(row=>row.profile&&!(has(row.profile.thc)&&has(row.profile.terpenes))).length};
 }
 app.get('/api/strains',async(req,res,next)=>{
- const q=String(req.query.q||'').trim().toLowerCase();
+ const q=String(req.query.q||'').trim().toLowerCase().slice(0,100);
  const requestedLimit=Number.parseInt(req.query.limit,10);
- const limit=Number.isInteger(requestedLimit)?Math.min(2000,Math.max(1,requestedLimit)):100;
+ const limit=Number.isInteger(requestedLimit)?Math.min(20000,Math.max(1,requestedLimit)):100;
  if(!pool)return res.json(readStaticStrainCatalog(q,limit));
  try{
   const pattern=q?('%'+q+'%'):null;
@@ -512,7 +522,7 @@ app.get('/api/strains/verified',async(req,res)=>{
  }
 });
 
-app.get('/api/strains/:slug/profile',async(req,res)=>{
+app.get('/api/strains/:slug/profile',rateLimitProfile,async(req,res)=>{
  const catalogId=String(req.params.slug||'').slice(0,180);
  const expected=String(req.query.name||'').slice(0,180);
  if(!catalogId||!expected)return res.status(400).json({error:'A catalog ID and exact strain name are required.'});
