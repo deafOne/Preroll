@@ -53,7 +53,7 @@ BioTrack/Metrc interfaces are intended for licensed-business inventory/seed-to-s
 
 ## Local flower price comparison
 
-The 21+ `/prices/` page uses opt-in browser geolocation to search flower menus around the visitor. Coordinates are sent only with that search and are not stored by Preroll. The backend:
+The 21+ `/prices/` page uses opt-in browser geolocation to search flower menus around the visitor. Coordinates are used for that nearby search and held only in a short-lived rounded in-memory cache (up to 3 minutes); they are not written to a profile or database. The backend:
 
 - Queries public Dutchie menus through API.SH when `APISH_API_KEY` is configured.
 - Matches each retailer's normalized name, street address and city to an active New York adult-use retail license in the OCM dataset before showing listings.
