@@ -55,14 +55,15 @@ BioTrack/Metrc interfaces are intended for licensed-business inventory/seed-to-s
 
 The 21+ `/prices/` page uses opt-in browser geolocation to search flower menus around the visitor. Coordinates are sent only with that search and are not stored by Preroll. The backend:
 
-- Queries the CannMenus menu-data API for New York adult-use flower listings.
-- Matches nearby retailer license numbers against the current active New York OCM retail-license dataset before showing any price.
-- Excludes in-store-only/below-threshold listings and links to the retailer's own menu.
-- Shows the provider snapshot time and labels prices as menu-listed prices that may exclude taxes and checkout adjustments.
-- Never estimates or fabricates product prices when the provider is unavailable.
+- Queries public Dutchie menus through API.SH when `APISH_API_KEY` is configured.
+- Matches each retailer's normalized name, street address and city to an active New York adult-use retail license in the OCM dataset before showing listings.
+- Shows product size, menu-listed price, THC/CBD where published, source menu link, distance and provider fetch time.
+- Excludes inactive products and never invents or estimates a price.
+- Optionally supports broader CannMenus data through `CANNMENUS_API_TOKEN`.
 
-**Activation is intentionally pending.** Set the Render web service environment variable `CANNMENUS_API_TOKEN` only after approving a provider subscription. CannMenus currently publishes a $500/month single-state API plan; no paid plan or token has been activated. Without the token, the page displays an honest not-connected state instead of sample prices.
+**Activation is intentionally pending.** API.SH is the lower-cost launch option: each Dutchie endpoint call costs one credit; its pricing page lists 100 free monthly credits and a $15 minimum pay-as-you-go top-up for 7,500 credits. Coverage is limited to Dutchie-powered stores. CannMenus offers broader multi-platform coverage but lists its single-state API at $500/month. Do not add either key or activate a paid plan without approval.
 
+Menu prices are source-listed amounts; users must confirm current inventory and the tax-inclusive checkout total with the retailer.
 ## SEO
 
 Included:
