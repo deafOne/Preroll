@@ -36,6 +36,7 @@
 <div class="modalwrap hidden" id="helpModal"><div class="modal"><h2>How to play</h2><p><b>Explore:</b> WASD or the mobile joystick. Drag the screen to orbit the camera. Space to jump, Shift to run.</p><p><b>Interact:</b> Walk near a building and press E. At the greenhouse, buy seeds and plant them in empty beds; return after the grow timer and harvest. Sell harvest at the dispensary.</p><p><b>Drive:</b> Press F or DRIVE near the green pickup. WASD controls the vehicle. Press F again to exit.</p><p><b>Progress:</b> Use the warehouse for supplies and headquarters for upgrades. Your progress saves locally on this device.</p><div class="row"><button class="primary" id="closeHelp">Got it</button></div></div></div>
 <div class="modalwrap hidden" id="actionModal"><div class="modal"><h2 id="actionTitle">Greenhouse</h2><p id="actionDesc"></p><div class="row" id="actionButtons"></div><div class="row"><button id="closeAction">Close</button></div></div></div>
 <script src="fallback.js?v=1"></script>
+<script nomodule>window.prTycoonFallback?.()</script>
 <script type="module">
 const $=id=>document.getElementById(id);
 let THREE=null;
@@ -160,7 +161,7 @@ const loc=state.vehicle?'Driving around town':p?p.label.charAt(0)+p.label.slice(
 }
 function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.05);update(dt);renderer.render(scene,camera)}animate();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
-setInterval(()=>{if(state.planted){updateBeds()}},8000);
+setInterval(()=>{if(beds.some(b=>b.plantedAt)){updateBeds()}},8000);
 setInterval(()=>{if(state)save(true)},15000);
 addEventListener('beforeunload',()=>{if(state)save(true)});
 }
