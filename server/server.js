@@ -32,6 +32,7 @@ const PORT=process.env.PORT||3000;
 const ORIGINS=new Set((process.env.ALLOWED_ORIGIN||'https://preroll.org').split(',').map(x=>x.trim()).filter(Boolean));
 const DATABASE_URL=process.env.DATABASE_URL;
 const CANNMENUS_API_TOKEN=String(process.env.CANNMENUS_API_TOKEN||'').trim();
+const APISH_API_KEY=String(process.env.APISH_API_KEY||'').trim();
 
 if(!DATABASE_URL) console.warn('DATABASE_URL is not configured; strain catalog will use its live-source fallback.');
 
@@ -620,12 +621,66 @@ function milesBetween(lat1,lon1,lat2,lon2){
  return 2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
 }
 app.get('/api/market/flower',async(req,res,next)=>{
- if(!CANNMENUS_API_TOKEN)return res.status(503).json({configured:false,code:'MENU_PROVIDER_NOT_CONFIGURED',provider:'CannMenus',error:'Live menu pricing has not been connected.'});
+ if(!CANNMENUS_API_TOKEN&&!APISH_API_KEY)return res.status(503).json({configured:false,code:'MENU_PROVIDER_NOT_CONFIGURED',provider:'Dutchie/API.SH or CannMenus',error:'Live menu pricing has not been connected.'});
  const lat=Number(req.query.lat),lng=Number(req.query.lng),radius=Number(req.query.radius||10);
  const query=String(req.query.query||'').trim().slice(0,100);
  if(!Number.isFinite(lat)||lat < -90||lat > 90||!Number.isFinite(lng)||lng < -180||lng > 180||!Number.isFinite(radius)||radius<1||radius>50)return res.status(400).json({error:'Provide valid coordinates and a search radius from 1 to 50 miles.'});
  const cacheKey='flower-menu:'+lat.toFixed(3)+':'+lng.toFixed(3)+':'+radius+':'+query.toLowerCase();
  try{
+  if(APISH_API_KEY){
+   const data=await cached(cacheKey,3*60*1000,async()=>{
+    const headers={'x-api-key':APISH_API_KEY};
+    const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'10',page:'1'});
+    const discovery=await fetchJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers});
+    const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
+    const normName=v=>String(v||'').toLowerCase().replace(/\\b(llc|incorporated|inc|corporation|corp|company|co)\\b/g,'').replace(/[^a-z0-9]/g,'');
+    const normStreet=v=>String(v||'').toLowerCase().replace(/\\bstreet\\b/g,'st').replace(/\\bavenue\\b/g,'ave').replace(/\\broad\\b/g,'rd').replace(/\\bdrive\\b/g,'dr').replace(/\\broadway\\b/g,'bway').replace(/[^a-z0-9]/g,'');
+    const active=(licenseData.licenses||[]).filter(isActiveRetailLicense).map(row=>{
+     const rec=publicDispensaryRecord(row);
+     const aliases=[row.entity_name,row.business_name,row.dba,row.licensee_name,rec.name].map(normName).filter(Boolean);
+     return {rec,aliases,street:normStreet(rec.address),city:normName(rec.city)};
+    });
+    const candidates=(discovery.dispensaries||[]).filter(store=>{
+     const street=normStreet(store.street||String(store.address||'').split(',')[0]),city=normName(store.city),name=normName(store.name);
+     return active.some(x=>x.street&&street===x.street&&x.city===city&&x.aliases.some(alias=>alias===name||alias.includes(name)||name.includes(alias)));
+    });
+    const verified=candidates.slice(0,10);
+    const menus=await Promise.all(verified.map(store=>cached('apish-menu:'+String(store.slug)+':'+query.toLowerCase(),5*60*1000,async()=>{
+     const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec'});
+     if(query)menuParams.set('q',query);
+     return fetchJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers});
+    })));
+    const checkedAt=new Date().toISOString(),products=[];
+    verified.forEach((store,index)=>{
+     const menu=menus[index],license=active.find(x=>{
+      const street=normStreet(store.street||String(store.address||'').split(',')[0]),city=normName(store.city),name=normName(store.name);
+      return x.street===street&&x.city===city&&x.aliases.some(alias=>alias===name||alias.includes(name)||name.includes(alias));
+     })?.rec;
+     for(const item of menu.products||[]){
+      if(String(item.category||'').toLowerCase()!=='flower'||String(item.status||'Active').toLowerCase()!=='active')continue;
+      for(const option of item.options||[]){
+       const price=Number(option.special_price??option.price);
+       if(!Number.isFinite(price)||price<0)continue;
+       const productUrl=safeHttpUrl(item.url||store.url);
+       products.push({
+        productName:String(item.name||'').slice(0,180),brand:String(item.brand||'').slice(0,120),
+        weight:String(option.option||'').slice(0,40),price,
+        thc:item.thc&&Number.isFinite(Number(item.thc.min))?Number(item.thc.min):null,
+        cbd:item.cbd&&Number.isFinite(Number(item.cbd.min))?Number(item.cbd.min):null,
+        menuProvider:'Dutchie',productUrl,retailerName:String(store.name||license?.name||'').slice(0,180),
+        address:String(store.street||store.address||license?.address||'').slice(0,180),
+        city:String(store.city||license?.city||'').slice(0,100),licenseNumber:license?.licenseNumber||'',
+        distanceMiles:Number.isFinite(Number(store.distance_miles))?Number(store.distance_miles):null,
+        checkedAt:menu.fetched_at||checkedAt,quantityAvailable:Number.isFinite(Number(option.quantity_available))?Number(option.quantity_available):null
+       });
+      }
+     }
+    });
+    products.sort((a,b)=>a.price-b.price);
+    return {provider:'Dutchie public menu via API.SH; retailer name/address matched to active NY OCM license',fetchedAt:checkedAt,retailerCount:verified.length,productCount:products.length,coverage:'Dutchie-powered retailers only',products:products.slice(0,250)};
+   });
+   res.setHeader('Cache-Control','private, max-age=180');return res.json(data);
+  }
   const data=await cached(cacheKey,3*60*1000,async()=>{
    const headers={'X-Token':CANNMENUS_API_TOKEN};
    const retailerUrl=page=>{const p=new URLSearchParams({state:'New York',lat:String(lat),lng:String(lng),distance:String(radius),is_active:'true',has_menu:'true',is_recreational:'true',page:String(page)});return 'https://api.cannmenus.com/v1/retailers?'+p.toString()};
@@ -664,8 +719,8 @@ app.get('/api/market/flower',async(req,res,next)=>{
       productName:String(item.product_name||item.raw_product_name||'').slice(0,180),
       brand:String(item.brand_name||'').slice(0,120),
       weight:String(item.display_weight||item.raw_weight_string||'').slice(0,40),
-      category:'Flower',price,thc:Number.isFinite(Number(item.percentage_thc))?Number(item.percentage_thc):null,
-      cbd:Number.isFinite(Number(item.percentage_cbd))?Number(item.percentage_cbd):null,
+      category:'Flower',price,thc:item.percentage_thc!==null&&item.percentage_thc!==undefined&&Number.isFinite(Number(item.percentage_thc))?Number(item.percentage_thc):null,
+      cbd:item.percentage_cbd!==null&&item.percentage_cbd!==undefined&&Number.isFinite(Number(item.percentage_cbd))?Number(item.percentage_cbd):null,
       menuProvider:String(item.menu_provider||'').slice(0,40),productUrl,
       retailerName:String(retailer.name||'').slice(0,180),address:String(retailer.address||'').slice(0,180),
       city:String(retailer.city||'').slice(0,100),licenseNumber:retailer.licenseNumber,
