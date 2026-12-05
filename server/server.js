@@ -633,8 +633,8 @@ app.get('/api/market/flower',async(req,res,next)=>{
     const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'10',page:'1'});
     const discovery=await fetchJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers});
     const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
-    const normName=v=>String(v||'').toLowerCase().replace(/\\b(llc|incorporated|inc|corporation|corp|company|co)\\b/g,'').replace(/[^a-z0-9]/g,'');
-    const normStreet=v=>String(v||'').toLowerCase().replace(/\\bstreet\\b/g,'st').replace(/\\bavenue\\b/g,'ave').replace(/\\broad\\b/g,'rd').replace(/\\bdrive\\b/g,'dr').replace(/\\broadway\\b/g,'bway').replace(/[^a-z0-9]/g,'');
+    const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').filter(w=>w&&!['llc','incorporated','inc','corporation','corp','company','co'].includes(w)).join('');
+    const normStreet=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').map(w=>({street:'st',avenue:'ave',drive:'dr',boulevard:'blvd',road:'rd'}[w]||w)).join('');
     const active=(licenseData.licenses||[]).filter(isActiveRetailLicense).map(row=>{
      const rec=publicDispensaryRecord(row);
      const aliases=[row.entity_name,row.business_name,row.dba,row.licensee_name,rec.name].map(normName).filter(Boolean);
@@ -670,8 +670,8 @@ app.get('/api/market/flower',async(req,res,next)=>{
         menuProvider:'Dutchie',productUrl,retailerName:String(store.name||license?.name||'').slice(0,180),
         address:String(store.street||store.address||license?.address||'').slice(0,180),
         city:String(store.city||license?.city||'').slice(0,100),licenseNumber:license?.licenseNumber||'',
-        distanceMiles:Number.isFinite(Number(store.distance_miles))?Number(store.distance_miles):null,
-        checkedAt:menu.fetched_at||checkedAt,quantityAvailable:Number.isFinite(Number(option.quantity_available))?Number(option.quantity_available):null
+        distanceMiles:store.distance_miles!==null&&store.distance_miles!==undefined&&Number.isFinite(Number(store.distance_miles))?Number(store.distance_miles):null,
+        checkedAt:menu.fetched_at||checkedAt,quantityAvailable:option.quantity_available!==null&&option.quantity_available!==undefined&&Number.isFinite(Number(option.quantity_available))?Number(option.quantity_available):null
        });
       }
      }
