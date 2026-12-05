@@ -51,6 +51,18 @@ The following signup/key-dependent providers have been removed from the producti
 
 BioTrack/Metrc interfaces are intended for licensed-business inventory/seed-to-sale integrations and are not treated as public consumer feeds.
 
+## Local flower price comparison
+
+The 21+ `/prices/` page uses opt-in browser geolocation to search flower menus around the visitor. Coordinates are sent only with that search and are not stored by Preroll. The backend:
+
+- Queries the CannMenus menu-data API for New York adult-use flower listings.
+- Matches nearby retailer license numbers against the current active New York OCM retail-license dataset before showing any price.
+- Excludes in-store-only/below-threshold listings and links to the retailer's own menu.
+- Shows the provider snapshot time and labels prices as menu-listed prices that may exclude taxes and checkout adjustments.
+- Never estimates or fabricates product prices when the provider is unavailable.
+
+**Activation is intentionally pending.** Set the Render web service environment variable `CANNMENUS_API_TOKEN` only after approving a provider subscription. CannMenus currently publishes a $500/month single-state API plan; no paid plan or token has been activated. Without the token, the page displays an honest not-connected state instead of sample prices.
+
 ## SEO
 
 Included:
