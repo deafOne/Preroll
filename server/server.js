@@ -31,6 +31,7 @@ app.disable('x-powered-by');
 const PORT=process.env.PORT||3000;
 const ORIGINS=new Set((process.env.ALLOWED_ORIGIN||'https://preroll.org').split(',').map(x=>x.trim()).filter(Boolean));
 const DATABASE_URL=process.env.DATABASE_URL;
+const CANNMENUS_API_TOKEN=String(process.env.CANNMENUS_API_TOKEN||'').trim();
 
 if(!DATABASE_URL) console.warn('DATABASE_URL is not configured; strain catalog will use its live-source fallback.');
 
@@ -611,6 +612,72 @@ app.get('/api/dispensaries',async(req,res)=>{
   res.setHeader('Cache-Control','public, max-age=300, s-maxage=600');
   res.json({provider:data.provider,source:data.source,fetchedAt:data.fetchedAt,total:filtered.length,allActiveRetail:records.length,counties,dispensaries:filtered});
  }catch(e){console.error('NY dispensary directory unavailable:',e.message);res.status(502).json({error:'New York OCM dispensary records are temporarily unavailable.'})}
+});
+function normalizeLicenseNumber(value){return String(value||'').toUpperCase().replace(/[^A-Z0-9]/g,'')}
+function milesBetween(lat1,lon1,lat2,lon2){
+ const rad=n=>n*Math.PI/180,R=3958.7613,dLat=rad(lat2-lat1),dLon=rad(lon2-lon1);
+ const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2;
+ return 2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+app.get('/api/market/flower',async(req,res,next)=>{
+ if(!CANNMENUS_API_TOKEN)return res.status(503).json({configured:false,code:'MENU_PROVIDER_NOT_CONFIGURED',provider:'CannMenus',error:'Live menu pricing has not been connected.'});
+ const lat=Number(req.query.lat),lng=Number(req.query.lng),radius=Number(req.query.radius||10);
+ const query=String(req.query.query||'').trim().slice(0,100);
+ if(!Number.isFinite(lat)||lat < -90||lat > 90||!Number.isFinite(lng)||lng < -180||lng > 180||!Number.isFinite(radius)||radius<1||radius>50)return res.status(400).json({error:'Provide valid coordinates and a search radius from 1 to 50 miles.'});
+ const cacheKey='flower-menu:'+lat.toFixed(3)+':'+lng.toFixed(3)+':'+radius+':'+query.toLowerCase();
+ try{
+  const data=await cached(cacheKey,3*60*1000,async()=>{
+   const headers={'X-Token':CANNMENUS_API_TOKEN};
+   const retailerUrl=page=>{const p=new URLSearchParams({state:'New York',lat:String(lat),lng:String(lng),distance:String(radius),is_active:'true',has_menu:'true',is_recreational:'true',page:String(page)});return 'https://api.cannmenus.com/v1/retailers?'+p.toString()};
+   const firstRetailers=await fetchJson(retailerUrl(1),{headers});
+   const pages=Math.min(3,Math.max(1,Number(firstRetailers.pagination?.total_pages)||1));
+   const rest=pages>1?await Promise.all(Array.from({length:pages-1},(_,i)=>fetchJson(retailerUrl(i+2),{headers}))):[];
+   const retailers=[...(firstRetailers.data||[]),...rest.flatMap(x=>x.data||[])];
+   const productParams=new URLSearchParams({states:'New York',category:'Flower',lat:String(lat),lng:String(lng),distance:String(radius),page:'1',per_page:'100',recreational:'true',include_below_threshold:'false',include_terpenes:'true'});
+   if(query)productParams.set('q',query);
+   const productData=await fetchJson('https://api.cannmenus.com/v2/products?'+productParams.toString(),{headers});
+   const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
+   const licensed=new Map();
+   for(const row of licenseData.licenses||[]){
+    if(!isActiveRetailLicense(row))continue;
+    const record=publicDispensaryRecord(row),key=normalizeLicenseNumber(record.licenseNumber);
+    if(key)licensed.set(key,record);
+   }
+   const verifiedRetailers=new Map();
+   for(const retailer of retailers){
+    const license=licensed.get(normalizeLicenseNumber(retailer.license_number));
+    if(!license)continue;
+    const id=String(retailer.dispensary_id||'');
+    if(!id)continue;
+    verifiedRetailers.set(id,{name:retailer.dispensary_name||license.name,address:retailer.physical_address||license.address,city:retailer.city||license.city,licenseNumber:license.licenseNumber,lat:Number(retailer.latitude),lng:Number(retailer.longitude)});
+   }
+   const checkedAt=new Date().toISOString(),products=[];
+   for(const group of productData.data||[]){
+    const retailer=verifiedRetailers.get(String(group.retailer_id||''));
+    if(!retailer)continue;
+    for(const item of group.products||[]){
+     const price=Number(item.latest_price);
+     if(!Number.isFinite(price)||price<0||item.is_below_threshold===true)continue;
+     const productUrl=safeHttpUrl(item.url);
+     const distanceMiles=Number.isFinite(retailer.lat)&&Number.isFinite(retailer.lng)?milesBetween(lat,lng,retailer.lat,retailer.lng):null;
+     products.push({
+      productName:String(item.product_name||item.raw_product_name||'').slice(0,180),
+      brand:String(item.brand_name||'').slice(0,120),
+      weight:String(item.display_weight||item.raw_weight_string||'').slice(0,40),
+      category:'Flower',price,thc:Number.isFinite(Number(item.percentage_thc))?Number(item.percentage_thc):null,
+      cbd:Number.isFinite(Number(item.percentage_cbd))?Number(item.percentage_cbd):null,
+      menuProvider:String(item.menu_provider||'').slice(0,40),productUrl,
+      retailerName:String(retailer.name||'').slice(0,180),address:String(retailer.address||'').slice(0,180),
+      city:String(retailer.city||'').slice(0,100),licenseNumber:retailer.licenseNumber,
+      distanceMiles:distanceMiles===null?null:Number(distanceMiles.toFixed(2)),checkedAt
+     });
+    }
+   }
+   products.sort((a,b)=>a.price-b.price);
+   return {provider:'CannMenus menu data; active license matched against NY OCM',fetchedAt:checkedAt,retailerCount:verifiedRetailers.size,productCount:products.length,products:products.slice(0,200)};
+  });
+  res.setHeader('Cache-Control','private, max-age=180');res.json(data);
+ }catch(error){console.error('Flower menu comparison failed:',error.message);res.status(502).json({error:'Live flower menu data is temporarily unavailable.'})}
 });
 app.post('/api/dispensaries/claims',rateLimitAuth,async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:'Business listing storage is temporarily unavailable.'});
