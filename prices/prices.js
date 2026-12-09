@@ -1,22 +1,133 @@
 (()=>{'use strict';
 const API=String(window.PREROLL_CONFIG?.API_URL||'').replace(/\/+$/,'');
-const $=id=>document.getElementById(id);let coords=null,products=[];
+const $=id=>document.getElementById(id);
+let coords=null,products=[],view='listings',snapshot=null,refreshTimer=null,loading=false;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money=n=>Number.isFinite(Number(n))?'$'+Number(n).toFixed(2):'Price unavailable';
-function status(v){$('pcStatus').textContent=v}
-function render(){const mode=$('pcSort').value,list=products.slice().sort((a,b)=>mode==='distance'?(a.distanceMiles??999)-(b.distanceMiles??999):mode==='thc'?(b.thc??-1)-(a.thc??-1):(a.price??Infinity)-(b.price??Infinity));
- $('pcResults').innerHTML=list.length?list.map(p=>{let url='';try{const u=new URL(p.productUrl);if(u.protocol==='https:')url=u.href}catch{}const tags=[p.weight,p.thc!=null?'THC '+p.thc+'%':'',p.cbd!=null?'CBD '+p.cbd+'%':'',p.menuProvider||'Menu listing'].filter(Boolean);return '<article class="pc-card"><div class="eyebrow">'+esc(p.brand||'Flower product')+'</div><h2>'+esc(p.productName||'Unnamed flower')+'</h2><div class="pc-price">'+money(p.price)+'</div><div class="pc-meta">'+tags.map(x=>'<span>'+esc(x)+'</span>').join('')+'</div><div class="pc-store">'+esc(p.retailerName||'Licensed retailer')+'</div><p class="pc-muted">'+esc([p.address,p.city].filter(Boolean).join(', '))+' · '+(Number.isFinite(p.distanceMiles)?p.distanceMiles.toFixed(1)+' mi away':'Distance unavailable')+'</p><p class="pc-muted">Menu snapshot checked: '+esc(p.checkedAt?new Date(p.checkedAt).toLocaleString():'time not provided')+'</p><div class="pc-actions">'+(url?'<a class="btn primary small" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open retailer menu ↗</a>':'<span class="pc-muted">Menu link unavailable</span>')+'</div></article>'}).join(''):'<div class="pc-empty">No matching, license-verified flower listings were returned. Try a larger radius or broader search term.</div>'}
-async function search(){if(!coords){status('Use the location button and allow access to search nearby menus.');return}if(!API){status('Preroll data service is not configured.');return}
- $('pcLocate').disabled=true;$('pcResults').innerHTML='<div class="pc-empty">Checking nearby licensed retailers and their flower menus…</div>';
- const params=new URLSearchParams({lat:String(coords.latitude),lng:String(coords.longitude),radius:$('pcRadius').value,query:$('pcQuery').value.trim()});
- try{const r=await fetch(API+'/api/market/flower?'+params.toString(),{cache:'no-store',signal:AbortSignal.timeout(25000)}),d=await r.json();
-  if(!r.ok){if(d.code==='MENU_PROVIDER_NOT_CONFIGURED'){$('pcSetup').classList.remove('pc-hidden');status('Live price data requires an approved menu-data connection. No prices have been estimated or fabricated.');$('pcResults').innerHTML='<div class="pc-empty">Live flower prices are not connected yet. The licensed-retailer and comparison interface is ready; product prices will appear once the data feed is authorized and connected.</div>';return}throw Error(d.error||'Unable to load menu prices')}
-  products=Array.isArray(d.products)?d.products:[];$('pcSetup').classList.add('pc-hidden');status(products.length+' flower listings across '+(d.retailerCount||0)+' nearby OCM-verified retailers. Provider snapshot checked '+new Date(d.fetchedAt||Date.now()).toLocaleString()+'.');render();
- }catch(e){status(e.message||'Menu comparison is temporarily unavailable.');$('pcResults').innerHTML='<div class="pc-empty">Could not retrieve verified menu listings. Try again later.</div>'}
- finally{$('pcLocate').disabled=false}
+const money=n=>Number.isFinite(Number(n))?'$'+Number(n).toFixed(2):'—';
+const safeUrl=v=>{try{const u=new URL(String(v));return u.protocol==='https:'?u.href:''}catch{return ''}};
+const norm=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function weightGrams(value){
+ const s=String(value||'').toLowerCase().replace(/\s/g,'');
+ const fractions={'1/8oz':3.5,'⅛oz':3.5,'1/4oz':7,'¼oz':7,'1/2oz':14,'½oz':14,'1oz':28,'ounce':28,'1/8':3.5,'1/4':7,'1/2':14};
+ if(fractions[s])return fractions[s];
+ const g=s.match(/([0-9]*\.?[0-9]+)(g|gram|grams)$/);if(g)return Number(g[1]);
+ const oz=s.match(/([0-9]*\.?[0-9]+)(oz|ounce|ounces)$/);if(oz)return Number(oz[1])*28.3495;
+ return null;
 }
-function locate(){if(!navigator.geolocation){status('This browser does not support location access.');return}$('pcLocate').disabled=true;status('Waiting for location permission…');navigator.geolocation.getCurrentPosition(pos=>{coords={latitude:pos.coords.latitude,longitude:pos.coords.longitude};status('Location received. Searching within '+$('pcRadius').value+' miles…');search()},err=>{const m={1:'Location permission was denied. Allow location access in browser settings and retry.',2:'Your location could not be determined. Check device location services.',3:'Location lookup timed out. Retry when you have a clearer signal.'};status(m[err.code]||'Location could not be determined.');$('pcLocate').disabled=false},{enableHighAccuracy:false,timeout:12000,maximumAge:300000})}
-$('pcLocate').addEventListener('click',locate);$('pcSort').addEventListener('change',render);$('pcRadius').addEventListener('change',()=>{if(coords)search()});$('pcQuery').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
-$('menuBtn')?.addEventListener('click',()=>$('nav')?.classList.toggle('open'));document.querySelector('.nav-dropdown-toggle')?.addEventListener('click',e=>{e.currentTarget.parentElement.classList.toggle('open');e.currentTarget.setAttribute('aria-expanded',e.currentTarget.parentElement.classList.contains('open'))});$('year').textContent=new Date().getFullYear();
-if(location.protocol!=='https:'&&location.hostname!=='localhost')status('Location search requires a secure HTTPS connection.');
+function unitPrice(p){const g=weightGrams(p.weight);return g&&g>0&&Number.isFinite(p.price)?p.price/g:null}
+function setStatus(message,kind='neutral'){const el=$('pcStatus');el.innerHTML='<span class="pc-pulse '+(kind==='live'?'live':kind==='warn'?'warn':'')+'"><i></i>'+esc(message)+'</span><span id="pcUpdated">'+(snapshot?'Snapshot '+new Date(snapshot.fetchedAt).toLocaleString():'No live price snapshot loaded')+'</span>'}
+function setEmpty(message){$('pcResults').innerHTML='<div class="pc-empty">'+esc(message)+'</div>'}
+function currentFilters(){
+ const q=norm($('pcQuery').value),shop=$('pcShopFilter').value,max=Number($('pcMaxPrice').value),min=Number($('pcMinThc').value);
+ return products.filter(p=>(!q||norm([p.productName,p.brand,p.retailerName].join(' ')).includes(q))&&(!shop||p.retailerName===shop)&&(!Number.isFinite(max)||$('pcMaxPrice').value===''||p.price<=max)&&(!Number.isFinite(min)||$('pcMinThc').value===''||(p.thc!==null&&p.thc>=min)));
+}
+function sorted(list){
+ const mode=$('pcSort').value;return list.slice().sort((a,b)=>mode==='distance'?(a.distanceMiles??999)-(b.distanceMiles??999):mode==='thc'?(b.thc??-1)-(a.thc??-1):mode==='unit'?(unitPrice(a)??Infinity)-(unitPrice(b)??Infinity):(a.price??Infinity)-(b.price??Infinity));
+}
+function storeGroups(list){
+ const map=new Map();for(const p of list){const k=p.retailerName||'Licensed retailer';if(!map.has(k))map.set(k,{name:k,items:[],distance:p.distanceMiles,address:p.address,city:p.city});map.get(k).items.push(p)}
+ return [...map.values()].map(s=>({...s,lowest:Math.min(...s.items.map(x=>x.price)),average:s.items.reduce((n,x)=>n+x.price,0)/s.items.length})).sort((a,b)=>a.lowest-b.lowest);
+}
+function renderMetrics(list,groups){
+ $('pcMetricProducts').textContent=list.length.toLocaleString();
+ $('pcMetricShops').textContent=groups.length.toLocaleString();
+ const best=list.length?list.reduce((a,b)=>a.price<=b.price?a:b):null;
+ $('pcMetricBest').textContent=best?money(best.price):'—';
+ $('pcMetricBestLabel').textContent=best?best.retailerName+' · '+(best.weight||'package size n/a'):'Across current results';
+ $('pcMetricAverage').textContent=list.length?money(list.reduce((n,p)=>n+p.price,0)/list.length):'—';
+}
+function renderStores(groups){
+ const select=$('pcShopFilter'),previous=select.value;
+ select.innerHTML='<option value="">All nearby shops</option>'+groups.map(s=>'<option value="'+esc(s.name)+'">'+esc(s.name)+'</option>').join('');
+ if(groups.some(s=>s.name===previous))select.value=previous;
+ const chosen=select.value;
+ $('pcStores').innerHTML=groups.length?groups.map(s=>'<button type="button" class="pc-store '+(chosen===s.name?'active':'')+'" data-shop="'+esc(s.name)+'"><span><b>'+esc(s.name)+'</b><small>'+s.items.length+' listings'+(Number.isFinite(s.distance)?' · '+s.distance.toFixed(1)+' mi':'')+'</small></span><em>'+money(s.lowest)+'</em></button>').join(''):'<p class="pc-muted">No matched shops in this snapshot.</p>';
+ $('pcStores').querySelectorAll('[data-shop]').forEach(btn=>btn.addEventListener('click',()=>{select.value=btn.dataset.shop;render()}));
+}
+function renderBars(groups){
+ const top=groups.slice(0,8),max=Math.max(1,...top.map(s=>s.lowest));
+ $('pcPriceBars').innerHTML=top.length?top.map(s=>'<div class="pc-bar-row"><span class="pc-bar-name" title="'+esc(s.name)+'">'+esc(s.name)+'</span><div class="pc-bar-track"><div class="pc-bar-fill" style="width:'+Math.max(2,Math.round(s.lowest/max*100))+'%"></div></div><b class="pc-bar-value">'+money(s.lowest)+'</b></div>').join(''):'<p class="pc-muted">No price data yet.</p>';
+}
+function card(p,best){
+ const url=safeUrl(p.productUrl),unit=unitPrice(p),place=[p.address,p.city].filter(Boolean).join(', ');
+ const map=place?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(place):'';
+ const tags=[p.weight,p.thc!==null&&p.thc!==undefined?'THC '+p.thc+'%':'THC n/a',p.cbd!==null&&p.cbd!==undefined?'CBD '+p.cbd+'%':'',unit!==null?money(unit)+'/g':''].filter(Boolean);
+ return '<article class="pc-card '+(best?'best':'')+'"><div class="pc-card-top"><span class="pc-brand">'+esc(p.brand||'Flower product')+'</span>'+(best?'<span class="pc-best">LOWEST PRICE</span>':'')+'</div><h3>'+esc(p.productName||'Unnamed flower')+'</h3><div class="pc-price-line"><strong class="pc-price">'+money(p.price)+'</strong><span class="pc-unit">'+(unit!==null?money(unit)+' / gram':'unit price unavailable')+'</span></div><div class="pc-meta">'+tags.map(x=>'<span>'+esc(x)+'</span>').join('')+'</div><div class="pc-retailer">'+esc(p.retailerName||'Licensed retailer')+'</div><p class="pc-muted">'+esc(place||'Address not supplied')+(Number.isFinite(p.distanceMiles)?' · '+p.distanceMiles.toFixed(1)+' mi away':'')+'</p><p class="pc-muted">Menu checked: '+esc(p.checkedAt?new Date(p.checkedAt).toLocaleString():'timestamp unavailable')+(p.quantityAvailable!==null&&p.quantityAvailable!==undefined?' · Listed quantity: '+esc(p.quantityAvailable):'')+'</p><div class="pc-card-actions">'+(url?'<a class="btn primary small" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open live menu ↗</a>':'<span class="pc-muted">Menu link unavailable</span>')+(map?'<a class="btn ghost small" href="'+map+'" target="_blank" rel="noopener noreferrer">Directions ↗</a>':'')+'</div></article>';
+}
+function renderCompare(list){
+ const groups=new Map();for(const p of list){const key=[norm(p.brand),norm(p.productName),norm(p.weight)].join('|');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}
+ const comparable=[...groups.values()].filter(g=>g.length>1).sort((a,b)=>Math.min(...a.map(x=>x.price))-Math.min(...b.map(x=>x.price)));
+ if(!comparable.length){setEmpty('No exact product + package matches appear across multiple shops in the current results. Try a broader search or a larger radius.');return}
+ $('pcResults').innerHTML=comparable.map(g=>{g.sort((a,b)=>a.price-b.price);const p=g[0];const diff=g[g.length-1].price-p.price;return '<section class="pc-compare-group"><h3>'+esc(p.brand||'')+' · '+esc(p.productName)+' · '+esc(p.weight||'size not listed')+'</h3>'+g.map((x,i)=>'<div class="pc-compare-row"><span>'+esc(x.retailerName)+'</span><strong>'+money(x.price)+'</strong><small>'+(i===0?'Lowest':('+'+money(x.price-p.price)))+'</small></div>').join('')+'<p class="pc-muted">Potential difference across these listed prices: '+money(diff)+'. Verify identical product, package and final checkout total.</p></section>'}).join('');
+}
+function render(){
+ const list=sorted(currentFilters()),groups=storeGroups(list);
+ renderMetrics(list,groups);renderStores(groups);renderBars(groups);
+ $('pcResultCount').textContent=list.length.toLocaleString()+' listings from '+groups.length.toLocaleString()+' matched retailers';
+ $('pcExport').disabled=!list.length;
+ if(view==='compare'){renderCompare(list);$('pcResultsTitle').textContent='Compare the same product';}
+ else{$('pcResultsTitle').textContent='Live flower listings';const best=list.length?list.reduce((a,b)=>a.price<=b.price?a:b):null;$('pcResults').innerHTML=list.length?list.map(p=>card(p,best&&p===best)).join(''):'<div class="pc-empty">No listings match these filters. Try clearing filters or widening your search radius.</div>'}
+}
+async function loadMenus(){
+ if(loading)return;if(!coords){setStatus('Use location to find nearby licensed shops and current menu listings.');return}
+ if(!API){setStatus('Preroll API URL is not configured.','warn');return}
+ loading=true;$('pcLocate').disabled=true;$('pcRefresh').disabled=true;setStatus('Checking nearby retailer licenses and live Dutchie menus…');
+ setEmpty('Fetching current menus. This can take a few seconds.');
+ const params=new URLSearchParams({lat:String(coords.latitude),lng:String(coords.longitude),radius:$('pcRadius').value,query:$('pcQuery').value.trim()});
+ try{
+  const response=await fetch(API+'/api/market/flower?'+params.toString(),{cache:'no-store',signal:AbortSignal.timeout(90000)});
+  const data=await response.json();
+  if(!response.ok){
+   if(data.code==='MENU_PROVIDER_NOT_CONFIGURED'){
+    products=[];snapshot=null;render();$('pcSetup').classList.remove('pc-hidden');
+    setStatus('Live product pricing is not connected yet. OCM license data is separate from product menu prices.','warn');
+    setEmpty('The comparison dashboard is ready, but no product prices are available until the free API.SH key is connected to the Render API service.');
+    return;
+   }
+   throw new Error(data.error||'Menu provider request failed (HTTP '+response.status+').');
+  }
+  products=Array.isArray(data.products)?data.products:[];snapshot=data;
+  $('pcSetup').classList.add('pc-hidden');
+  if(data.stale){setStatus('Showing a previous provider snapshot; live refresh did not complete.','warn')}
+  else setStatus('Live menu response received · '+(data.provider||'verified menu source')+' · '+(data.coverage||'Dutchie retailers only'),'live');
+  $('pcUpdated').textContent='Fetched '+new Date(data.fetchedAt||Date.now()).toLocaleString();
+  $('pcRefresh').disabled=false;render();
+  if(!products.length)setEmpty('No matching live flower products were returned by the supported nearby retailer menus. Try another radius or search term.');
+ }catch(error){
+  setStatus(error.message||'Live menu data is temporarily unavailable.','warn');
+  setEmpty('The menu feed could not be reached. No sample or estimated prices are shown. Retry when the provider is available.');
+ }finally{loading=false;$('pcLocate').disabled=false;$('pcRefresh').disabled=false}
+}
+function locate(){
+ if(!navigator.geolocation){setStatus('This browser does not support location access.','warn');return}
+ $('pcLocate').disabled=true;setStatus('Waiting for location permission…');
+ navigator.geolocation.getCurrentPosition(position=>{
+  coords={latitude:position.coords.latitude,longitude:position.coords.longitude};
+  setStatus('Location received. Searching within '+$('pcRadius').value+' miles…','live');
+  loadMenus();
+  if(refreshTimer)clearInterval(refreshTimer);
+  refreshTimer=setInterval(()=>{if(coords&&!document.hidden)loadMenus()},5*60*1000);
+ },error=>{
+  const messages={1:'Location permission was denied. Allow location in browser settings and retry.',2:'Your location could not be determined. Check device location services.',3:'Location lookup timed out. Retry when you have a clearer signal.'};
+  setStatus(messages[error.code]||'Location could not be determined.','warn');$('pcLocate').disabled=false;
+ },{enableHighAccuracy:false,timeout:15000,maximumAge:180000});
+}
+function exportCsv(){
+ const list=sorted(currentFilters());if(!list.length)return;
+ const cols=['productName','brand','retailerName','licenseNumber','address','city','weight','price','pricePerGram','thc','cbd','distanceMiles','quantityAvailable','checkedAt','productUrl'];
+ const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const rows=[cols.join(','),...list.map(p=>cols.map(k=>quote(k==='pricePerGram'?unitPrice(p):p[k])).join(','))];
+ const blob=new Blob([rows.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='preroll-local-flower-prices-'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+}
+function clearFilters(){$('pcQuery').value='';$('pcShopFilter').value='';$('pcMaxPrice').value='';$('pcMinThc').value='';$('pcSort').value='price';render()}
+$('pcLocate').addEventListener('click',locate);$('pcRefresh').addEventListener('click',loadMenus);$('pcExport').addEventListener('click',exportCsv);$('pcClear').addEventListener('click',clearFilters);
+['pcQuery','pcSort','pcShopFilter','pcMaxPrice','pcMinThc'].forEach(id=>$(id).addEventListener(id==='pcQuery'?'input':'change',render));
+$('pcRadius').addEventListener('change',()=>{if(coords)loadMenus()});
+$('pcViewListings').addEventListener('click',()=>{view='listings';$('pcViewListings').classList.add('active');$('pcViewCompare').classList.remove('active');render()});
+$('pcViewCompare').addEventListener('click',()=>{view='compare';$('pcViewCompare').classList.add('active');$('pcViewListings').classList.remove('active');render()});
+$('menuBtn')?.addEventListener('click',()=>$('nav')?.classList.toggle('open'));
+document.querySelector('.nav-dropdown-toggle')?.addEventListener('click',e=>{e.currentTarget.parentElement.classList.toggle('open');e.currentTarget.setAttribute('aria-expanded',e.currentTarget.parentElement.classList.contains('open'))});
+$('year').textContent=new Date().getFullYear();
+if(location.protocol!=='https:'&&location.hostname!=='localhost')setStatus('Location search requires a secure HTTPS connection.','warn');
 })();

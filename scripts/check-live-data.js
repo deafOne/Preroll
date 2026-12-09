@@ -3,7 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const API = (process.env.PREROLL_API_URL || 'https://preroll-v2wf.onrender.com').replace(/\/+$/, '');
+const API = (process.env.PREROLL_API_URL || 'https://preroll.onrender.com').replace(/\/+$/, '');
 const PAGE_TIMEOUT_MS = 15000;
 const API_TIMEOUT_MS = 60000;
 const OCM_TIMEOUT_MS = 90000;
