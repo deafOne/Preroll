@@ -16,7 +16,7 @@ const pool = new Pool({
 });
 
 async function ensureTables() {
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS strains (
       id BIGSERIAL PRIMARY KEY,
       slug VARCHAR(180) NOT NULL,
@@ -27,10 +27,10 @@ async function ensureTables() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       UNIQUE(slug, source)
     )
-  \`);
+  `);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_strains_name ON strains(name)');
   await pool.query('CREATE INDEX IF NOT EXISTS idx_strains_source ON strains(source)');
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS strain_catalog_backup (
       backup_id BIGSERIAL PRIMARY KEY,
       original_id BIGINT,
@@ -42,7 +42,7 @@ async function ensureTables() {
       original_updated_at TIMESTAMPTZ,
       backed_up_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
-  \`);
+  `);
 }
 
 function cleanName(value, slug = '') {
@@ -96,12 +96,12 @@ async function syncStaticCatalog() {
     await client.query('BEGIN');
     for (const row of rows.values()) {
       await client.query(
-        \`INSERT INTO strains(slug,name,type,source,updated_at)
+        `INSERT INTO strains(slug,name,type,source,updated_at)
          VALUES($1,$2,$3,$4,now())
          ON CONFLICT(slug,source) DO UPDATE SET
            name=EXCLUDED.name,
            type=EXCLUDED.type,
-           updated_at=now()\`,
+           updated_at=now()`,
         [row.slug, row.name, row.type, row.source]
       );
     }
@@ -129,13 +129,13 @@ async function createCatalogBackup() {
     return existing.rows[0].count;
   }
 
-  const result = await pool.query(\`
+  const result = await pool.query(`
     INSERT INTO strain_catalog_backup
       (original_id, slug, name, type, source, source_page, original_updated_at)
     SELECT id, slug, name, type, source, source_page, updated_at
     FROM strains
     ORDER BY id
-  \`);
+  `);
   console.log('Created permanent strain catalog backup:', result.rowCount);
   return result.rowCount;
 }
