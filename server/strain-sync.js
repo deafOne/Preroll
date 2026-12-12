@@ -94,15 +94,21 @@ async function syncStaticCatalog() {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    for (const row of rows.values()) {
+    const entries = [...rows.values()];
+    const batchSize = 500;
+    for (let offset = 0; offset < entries.length; offset += batchSize) {
+      const batch = entries.slice(offset, offset + batchSize);
+      const params = [];
+      const values = [];
+      for (const row of batch) {
+        const n = params.length;
+        params.push(row.slug, row.name, row.type, row.source);
+        values.push('($' + (n + 1) + ',$' + (n + 2) + ',$' + (n + 3) + ',$' + (n + 4) + ',now())');
+      }
       await client.query(
-        `INSERT INTO strains(slug,name,type,source,updated_at)
-         VALUES($1,$2,$3,$4,now())
-         ON CONFLICT(slug,source) DO UPDATE SET
-           name=EXCLUDED.name,
-           type=EXCLUDED.type,
-           updated_at=now()`,
-        [row.slug, row.name, row.type, row.source]
+        'INSERT INTO strains(slug,name,type,source,updated_at) VALUES ' + values.join(',') +
+        ' ON CONFLICT(slug,source) DO UPDATE SET name=EXCLUDED.name,type=EXCLUDED.type,updated_at=now()',
+        params
       );
     }
     await client.query('COMMIT');
