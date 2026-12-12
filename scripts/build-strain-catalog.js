@@ -1,232 +1,157 @@
-const fs=require('fs');
+'use strict';
 
-const SOURCES=[
- {source:'leafly',base:'https://www.leafly.com/strains?page=',defaultPages:517},
- {source:'weedmaps',base:'https://weedmaps.com/strains?page=',defaultPages:591}
-];
+const fs = require('node:fs');
+const path = require('node:path');
 
-const CONCURRENCY=1;
-const MAX_PAGES_PER_SOURCE=60;
-const MIN_VALID_RECORDS=100;
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const PAGE_DELAY_MS=0;
-const MIN_REQUEST_GAP_MS=10000;
-let lastRequestStartedAt=0;
+const API = 'https://www.strainapi.com/wp-json/strainapi/v1';
+const PER_PAGE = 100;
+const REQUEST_GAP_MS = 1500;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function decode(s=''){
- return s
-  .replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'")
-  .replace(/&lt;/g,'<').replace(/&gt;/g,'>')
-  .replace(/&#x2F;/gi,'/');
+function normalize(value = '') {
+  return String(value).toLowerCase().normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
 }
-
-function slugFromHref(href=''){
- const m=href.match(/\/strains\/([^?#"'<>]+)/i);
- return m?decode(m[1]).replace(/\/$/,''):null;
-}
-
-function cleanName(s='',slug=''){
- let name=decode(String(s).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ')
-  .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ')
-  .replace(/<[^>]+>/g,' ').replace(/\{[^{}]*\}/g,' ')
-  .replace(/(?:^|\s)@font-face[\s\S]*$/i,' ')
-  .replace(/\b(?:font-family|font-face|src|font-weight|font-style)\s*:[^;]+;?/gi,' ')
-  .replace(/\s+/g,' ').trim()).slice(0,180);
- if(!name||/@font-face|font-family\s*:|url\s*\(|\.woff2?\b|\{[^}]*\}/i.test(name)){
-  name=String(slug||'').split(/[-_]+/).filter(Boolean).map(x=>x.length<=3?x.toUpperCase():x[0].toUpperCase()+x.slice(1)).join(' ').slice(0,180);
- }
- return name;
-}
-
-function inferType(text=''){
- const s=text.toLowerCase();
- if(/\bindica\b/.test(s))return 'Indica';
- if(/\bsativa\b/.test(s))return 'Sativa';
- if(/\bhybrid\b/.test(s))return 'Hybrid';
- return 'Unknown';
-}
-
-function parse(html,source){
- const out=new Map();
- const re=/href=["']([^"'<>]*\/strains\/[^"'<>?#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
- let m;
- while((m=re.exec(html))){
-  const slug=slugFromHref(m[1]);
-  if(!slug||slug.includes('/'))continue;
-  const name=cleanName(m[2],slug);
-  if(!name||name.length<2||/@font-face|font-family\s*:|url\s*\(|\.woff2?\b/i.test(name)||/^(all strains|strains|learn more)$/i.test(name))continue;
-  const nearby=html.slice(Math.max(0,m.index-700),Math.min(html.length,m.index+1200));
-  const type=inferType(nearby);
-  out.set(slug,{id:slug,name,type,source,url:'https://'+(source==='leafly'?'www.leafly.com':source==='herbistry420'?'herbistry420.com':'weedmaps.com')+'/strains/'+slug});
- }
- return [...out.values()];
-}
-
-function detectPages(html, fallback){
- const nums=[];
- for(const m of html.matchAll(/[?&]page=(\d+)/gi))nums.push(Number(m[1]));
- const textNums=[...html.matchAll(/(?:of|page)\s+(\d{2,4})/gi)].map(m=>Number(m[1]));
- const max=Math.max(fallback,...nums,...textNums);
- return Number.isFinite(max)&&max>0?max:fallback;
-}
-
-async function fetchPage(url){
- const headers={
-  'User-Agent':'Preroll.org strain catalog bot (+https://preroll.org)',
-  'Accept':'text/html,application/xhtml+xml',
-  'Accept-Language':'en-US,en;q=0.8'
- };
- let last;
- for(let attempt=0;attempt<3;attempt++){
-  try{
-   const waitMs=Math.max(0,lastRequestStartedAt+MIN_REQUEST_GAP_MS-Date.now());
-   if(waitMs)await sleep(waitMs);
-   lastRequestStartedAt=Date.now();
-   console.log('[rate-limit] request started '+new Date(lastRequestStartedAt).toISOString()+' '+url);
-   const r=await fetch(url,{headers,redirect:'follow',signal:AbortSignal.timeout(15000)});
-   if(r.status===403||r.status===406){
-    throw Object.assign(new Error('HTTP '+r.status+'; source denies automated access, stopping requests to this host'),{permanent:true});
-   }
-   if(r.status===429){
-    const retryAfter=Number(r.headers.get('retry-after'));
-    const wait=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(retryAfter*1000,60000):Math.min(5000*2**attempt,60000);
-    console.warn('Rate limited; waiting',wait,'ms before retry');
-    await sleep(wait);
-    throw Object.assign(new Error('HTTP 429 rate limited'),{rateLimited:true});
-   }
-   if(!r.ok)throw Object.assign(new Error('HTTP '+r.status),{retryable:r.status>=500});
-   const html=await r.text();
-   if(html.length<1000)throw new Error('response too small');
-   return html;
-  }catch(e){
-   last=e;
-   if(e.permanent)throw e;
-   if(attempt<2)await sleep(e.rateLimited?1000:Math.min(2000*2**attempt,15000));
+function rowsFrom(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  for (const key of ['strains', 'results', 'data', 'items', 'records']) {
+    const value = payload[key];
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === 'object') {
+      for (const nested of ['strains', 'results', 'items', 'records']) {
+        if (Array.isArray(value[nested])) return value[nested];
+      }
+    }
   }
- }
- throw last;
+  return [];
 }
-
-async function runWeedmapsAlphabet(){
- const letters='abcdefghijklmnopqrstuvwxyz'.split('');
- const all=new Map();let failed=0;
- for(const letter of letters){
-  try{
-   const html=await fetchPage('https://weedmaps.com/strains/list-'+letter);
-   for(const item of parse(html,'weedmaps'))all.set(item.id,item);
-  }catch(e){
-   failed++;console.error('weedmaps A-Z',letter,e.message);
-   if(e.permanent||e.rateLimited)break;
-  }
-  await sleep(PAGE_DELAY_MS);
- }
- const strains=[...all.values()];
- console.log(JSON.stringify({source:'weedmaps-a-z',pages:letters.length,records:strains.length,failed}));
- return {source:'weedmaps-a-z',pages:letters.length,strains,failed};
-}
-async function runHerbistryIndex(){
- const all=new Map();let failed=0;
- try{
-  const html=await fetchPage('https://herbistry420.com/strains/index-a-z');
-  for(const item of parse(html,'herbistry420'))all.set(item.id,item);
- }catch(e){failed++;console.error('herbistry420 index',e.message)}
- const strains=[...all.values()];
- console.log(JSON.stringify({source:'herbistry420',pages:1,records:strains.length,failed}));
- return {source:'herbistry420',pages:1,strains,failed};
-}
-
-async function runSource(src){
- const first=await fetchPage(src.base+'1');
- const discoveredPages=detectPages(first,src.defaultPages);
- const pages=Math.min(discoveredPages,MAX_PAGES_PER_SOURCE);
- console.log(JSON.stringify({source:src.source,discoveredPages,pagesCappedAt:MAX_PAGES_PER_SOURCE,scanningPages:pages}));
- const all=new Map();
- for(const x of parse(first,src.source))all.set(x.id,x);
- const queue=Array.from({length:pages-1},(_,i)=>i+2);
- let active=0,failed=0,stop=false;
- await new Promise(resolve=>{
-  const next=()=>{
-   if(stop&&active===0){resolve();return}
-   while(!stop&&active<CONCURRENCY&&queue.length){
-    const page=queue.shift();active++;
-    (async()=>{
-     await sleep(PAGE_DELAY_MS);
-     return fetchPage(src.base+page);
-    })().then(html=>{
-      for(const x of parse(html,src.source))all.set(x.id,x);
-    }).catch(e=>{
-      failed++;console.error(src.source,'page',page,e.message);
-      if(e.permanent||e.rateLimited)stop=true;
-    }).finally(()=>{
-      active--;
-      if((!queue.length||stop)&&!active)resolve();
-      else next();
-    });
-   }
-   if(!queue.length&&!active)resolve();
+async function fetchPage(page) {
+  const url = API + '/strains?per_page=' + PER_PAGE + '&page=' + page;
+  const response = await fetch(url, {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'Preroll.org verified strain catalog (+https://preroll.org)'
+    },
+    signal: AbortSignal.timeout(45000)
+  });
+  if (!response.ok) throw new Error('StrainAPI page ' + page + ' returned HTTP ' + response.status);
+  const payload = await response.json();
+  const rows = rowsFrom(payload);
+  if (!rows.length) throw new Error('StrainAPI page ' + page + ' returned no recognized records.');
+  return {
+    rows,
+    totalPages: Math.max(1, Number(response.headers.get('x-wp-totalpages')) || 1)
   };
-  next();
- });
- const strains=[...all.values()];
- console.log(JSON.stringify({source:src.source,pages:pages-queue.length,records:strains.length,failed,stoppedEarly:stop}));
- return {source:src.source,pages:pages-queue.length,strains,failed};
 }
-(async()=>{
- const started=new Date().toISOString();
- const results=[];
- for(const src of SOURCES){
-  try{ results.push(await runSource(src)); }
-  catch(e){ console.error(src.source,'fatal:',e.message); results.push({source:src.source,pages:0,strains:[],failed:src.defaultPages}); }
- }
- // Supplement paginated catalogs with alphabetic directories and an independent A-Z index.
- try{results.push(await runWeedmapsAlphabet())}catch(e){console.error('Weedmaps A-Z failed',e.message)}
- try{results.push(await runHerbistryIndex())}catch(e){console.error('Herbistry index failed',e.message)}
+function cleanRecord(item) {
+  const name = String(item.name || item.display_title || item.title || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  const id = String(item.slug || item.id || '').trim().slice(0, 180);
+  if (!name || !id || name.length < 2) return null;
+  const typeRaw = String(item.type || '');
+  const type = /^(indica|sativa|hybrid)$/i.test(typeRaw)
+    ? typeRaw[0].toUpperCase() + typeRaw.slice(1).toLowerCase()
+    : 'Unknown';
+  const record = {
+    id,
+    name,
+    type,
+    source: 'strainapi',
+    url: typeof item.url === 'string' && /^https:\/\//i.test(item.url)
+      ? item.url
+      : API + '/strains/' + encodeURIComponent(id)
+  };
+  for (const key of ['breeder', 'genetics', 'thc', 'cbd', 'terpenes', 'image', 'excerpt', 'updated_at']) {
+    if (item[key] !== undefined && item[key] !== null && item[key] !== '') record[key] = item[key];
+  }
+  return record;
+}
 
- // Providers frequently block automated requests (HTTP 406/403). When the scrape
- // cannot meet the minimum, leave the verified catalog byte-for-byte unchanged.
- // This prevents timestamp-only commits and avoids overwriting source attribution.
- const scrapedTotal=results.reduce((n,x)=>n+x.strains.length,0);
- if(scrapedTotal<MIN_VALID_RECORDS){
-  try{
-   const previous=JSON.parse(fs.readFileSync('strains/catalog.json','utf8'));
-   const known=Array.isArray(previous.strains)?previous.strains:[];
-   if(known.length>=MIN_VALID_RECORDS){
-    console.warn('External scrape blocked/too small; preserving existing catalog unchanged:',known.length);
-    process.exit(0);
-   }
-  }catch(e){console.error('Could not load previous catalog:',e.message)}
-  console.error('Catalog validation failed: insufficient scrape records',scrapedTotal);
-  process.exit(2);
- }
- const counts=Object.fromEntries(results.map(x=>[x.source,x.strains.length]));
- const total=results.reduce((n,x)=>n+x.strains.length,0);
+(async () => {
+  const startedAt = new Date().toISOString();
+  const first = await fetchPage(1);
+  const pages = Math.min(50, first.totalPages);
+  const provider = new Map();
 
- // Never replace a good catalog with an empty/partial scrape.
- if(total<MIN_VALID_RECORDS){
-  console.error('Catalog validation failed:',JSON.stringify(counts));
-  process.exit(2);
- }
+  for (const item of first.rows) {
+    const record = cleanRecord(item);
+    if (record) provider.set(normalize(record.name), record);
+  }
+  for (let page = 2; page <= pages; page++) {
+    await sleep(REQUEST_GAP_MS);
+    const result = await fetchPage(page);
+    for (const item of result.rows) {
+      const record = cleanRecord(item);
+      if (record) provider.set(normalize(record.name), record);
+    }
+  }
+  if (provider.size < 100) {
+    throw new Error('Validation failed: only ' + provider.size + ' verified provider records were received.');
+  }
 
- const unique=new Map();
- for(const item of results.flatMap(x=>x.strains)){
-  const key=(item.id||item.url||item.name||'').toLowerCase();
-  if(key&&!unique.has(key))unique.set(key,item);
- }
- const strains=[...unique.values()]
-  .sort((a,b)=>a.name.localeCompare(b.name)||a.source.localeCompare(b.source));
+  const catalogPath = path.join(__dirname, '..', 'strains', 'catalog.json');
+  const previous = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+  const strains = Array.isArray(previous.strains) ? previous.strains : [];
+  const existingByName = new Map();
+  for (const item of strains) {
+    const key = normalize(item.name);
+    if (key && !existingByName.has(key)) existingByName.set(key, item);
+  }
 
- const payload={
-  generatedAt:new Date().toISOString(),
-  sources:counts,
-  pages:Object.fromEntries(results.map(x=>[x.source,x.pages])),
-  failedPages:Object.fromEntries(results.map(x=>[x.source,x.failed])),
-  total,
-  strains
- };
+  let added = 0, enriched = 0;
+  for (const [key, fresh] of provider) {
+    const existing = existingByName.get(key);
+    if (existing) {
+      const before = JSON.stringify([existing.thc, existing.cbd, existing.terpenes, existing.breeder, existing.genetics]);
+      // Preserve existing IDs, names, source attribution and URLs. Add only
+      // documented fields from the exact-name public StrainAPI record.
+      for (const field of ['thc', 'cbd', 'terpenes', 'breeder', 'genetics', 'image', 'excerpt', 'updated_at']) {
+        if ((existing[field] === undefined || existing[field] === null || existing[field] === '') &&
+            fresh[field] !== undefined && fresh[field] !== null && fresh[field] !== '') {
+          existing[field] = fresh[field];
+        }
+      }
+      if (!existing.profileSource) existing.profileSource = 'StrainAPI';
+      if (!existing.profileUrl) existing.profileUrl = fresh.url;
+      const after = JSON.stringify([existing.thc, existing.cbd, existing.terpenes, existing.breeder, existing.genetics]);
+      if (before !== after) enriched++;
+    } else {
+      strains.push(fresh);
+      existingByName.set(key, fresh);
+      added++;
+    }
+  }
 
- fs.mkdirSync('strains',{recursive:true});
- const tmp='strains/catalog.json.tmp';
- fs.writeFileSync(tmp,JSON.stringify(payload));
- fs.renameSync(tmp,'strains/catalog.json');
- console.log(JSON.stringify({started,finished:payload.generatedAt,total,counts,pages:payload.pages}));
-})().catch(e=>{console.error(e);process.exit(1)});
+  strains.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  const sources = { ...(previous.sources || {}), strainapi: provider.size };
+  const payload = {
+    ...previous,
+    generatedAt: new Date().toISOString(),
+    sources,
+    pages: { ...(previous.pages || {}), strainapi: pages },
+    failedPages: { ...(previous.failedPages || {}), strainapi: 0 },
+    total: strains.length,
+    strains
+  };
+
+  const temporary = catalogPath + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(payload));
+  fs.renameSync(temporary, catalogPath);
+
+  console.log(JSON.stringify({
+    event: 'verified_strain_catalog_updated',
+    startedAt,
+    finishedAt: payload.generatedAt,
+    provider: 'StrainAPI',
+    verifiedProviderRecords: provider.size,
+    added,
+    enriched,
+    totalCatalogRecords: strains.length,
+    previousCatalogPreserved: true,
+    blockedScrapersDisabled: ['Leafly', 'Weedmaps']
+  }));
+})().catch(error => {
+  console.error('Verified strain catalog update failed:', error.message);
+  process.exit(1);
+});
