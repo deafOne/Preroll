@@ -128,7 +128,7 @@ async function loadProviderCatalog() {
 }
 
 async function ensureTables() {
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS strain_profiles (
       name_key TEXT PRIMARY KEY,
       strain_name VARCHAR(180) NOT NULL,
@@ -140,8 +140,8 @@ async function ensureTables() {
       source_updated_at TIMESTAMPTZ,
       fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
-  \`);
-  await pool.query(\`
+  `);
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS strain_profile_lookup (
       name_key TEXT PRIMARY KEY,
       strain_name VARCHAR(180) NOT NULL,
@@ -150,7 +150,7 @@ async function ensureTables() {
       last_error TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
-  \`);
+  `);
   await pool.query(
     'CREATE INDEX IF NOT EXISTS idx_strain_profile_lookup_status ON strain_profile_lookup(status, attempted_at)'
   );
@@ -199,7 +199,7 @@ async function saveProfile(name, key, item) {
   const url = sourceUrl(item);
   const updated = first(item, ['updated_at', 'modified', 'date_modified', 'published_at']);
 
-  await pool.query(\`
+  await pool.query(`
     INSERT INTO strain_profiles
       (name_key,strain_name,thc,terpenes,cbd,source_url,source,source_updated_at,fetched_at)
     VALUES($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6,'StrainAPI',$7,now())
@@ -211,7 +211,7 @@ async function saveProfile(name, key, item) {
       source_url=COALESCE(EXCLUDED.source_url,strain_profiles.source_url),
       source_updated_at=COALESCE(EXCLUDED.source_updated_at,strain_profiles.source_updated_at),
       fetched_at=now()
-  \`, [
+  `, [
     key, name,
     hasValue(thc) ? JSON.stringify(thc) : null,
     hasValue(terpenes) ? JSON.stringify(terpenes) : null,
@@ -244,16 +244,16 @@ async function saveProfile(name, key, item) {
 
     // Mark only exact names absent from the complete provider catalog as not_found.
     // They remain visible in the strain directory; no THC or terpene values are invented.
-    const unmatched = await pool.query(\`
+    const unmatched = await pool.query(`
       UPDATE strain_profile_lookup
       SET status='not_found',
           attempted_at=now(),
           last_error='No exact-name record in the current public StrainAPI catalog.',
           updated_at=now()
       WHERE status='pending' AND NOT (name_key = ANY($1::text[]))
-    \`, [providerKeys]);
+    `, [providerKeys]);
 
-    const batch = await pool.query(\`
+    const batch = await pool.query(`
       SELECT name_key,strain_name
       FROM strain_profile_lookup
       WHERE name_key = ANY($1::text[])
@@ -264,7 +264,7 @@ async function saveProfile(name, key, item) {
         )
       ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, strain_name
       LIMIT $2
-    \`, [providerKeys, BATCH_SIZE]);
+    `, [providerKeys, BATCH_SIZE]);
 
     let complete = 0, partial = 0, errors = 0;
     for (const row of batch.rows) {
@@ -294,11 +294,11 @@ async function saveProfile(name, key, item) {
       'SELECT status,COUNT(*)::int AS count FROM strain_profile_lookup GROUP BY status ORDER BY status'
     );
     const total = await pool.query('SELECT COUNT(*)::int AS count FROM strain_profile_lookup');
-    const completeProfiles = await pool.query(\`
+    const completeProfiles = await pool.query(`
       SELECT COUNT(*)::int AS count
       FROM strain_profiles
       WHERE thc IS NOT NULL AND terpenes IS NOT NULL
-    \`);
+    `);
 
     console.log(JSON.stringify({
       event: 'strain_profile_sync_complete',
