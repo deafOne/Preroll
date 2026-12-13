@@ -252,7 +252,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       if(product){args.push(product);where.push('product_name ILIKE $'+args.length)}
       args.push(Math.min(100,Math.max(1,Number.parseInt(req.query.limit,10)||50)));
       const q=await pool.query(`
-        SELECT id,strain,product_name,dispensary_license,author,text,overall,burn,flavor,value,purchase_verified,created_at
+        SELECT id,strain,product_name,dispensary_license,'Community member' AS author,text,overall,burn,flavor,value,purchase_verified,created_at
         FROM reviews ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY created_at DESC LIMIT $${args.length}
       `,args);
       res.json({reviews:q.rows,verification:'A verified-purchase label is shown only after a retailer/POS receipt integration confirms the transaction.'});
