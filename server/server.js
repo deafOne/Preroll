@@ -589,7 +589,9 @@ function isActiveRetailLicense(row){
  const pick=(keys)=>keys.map(k=>row?.[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const type=String(pick(['license_type','license_category','type'])).toLowerCase();
  const status=String(pick(['license_status','status','current_status'])).toLowerCase();
- return /adult.?use.*retail|retail.*dispensary|au retail/.test(type) && /active|operational|issued/.test(status);
+ if(!/adult.?use.*retail|retail.*dispensary|au retail/.test(type))return false;
+ if(/inactive|suspend|revok|cancel|surrender|expired|denied|terminated/.test(status))return false;
+ return /active|operational|issued/.test(status);
 }
 function publicDispensaryRecord(row){
  const pick=(keys)=>keys.map(k=>row?.[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
