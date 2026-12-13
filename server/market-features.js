@@ -99,11 +99,11 @@ module.exports = async function registerMarketFeatures(app, deps) {
   async function fetchFindWeedNYDirectory(){
     const [response,metaResponse]=await Promise.all([
       fetch('https://findweedny.com/data/dispensaries.csv',{headers:{'Accept':'text/csv','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)}),
-      fetch('https://findweedny.com/data',{headers:{'Accept':'text/html','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)})
+      fetch('https://findweedny.com/data',{headers:{'Accept':'text/html','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)}).catch(()=>null)
     ]);
     if(!response.ok)throw new Error('FindWeedNY directory returned HTTP '+response.status);
     const csv=await response.text();let sourceUpdatedAt=null;
-    if(metaResponse.ok){const page=await metaResponse.text();const match=page.match(/Licensed Dispensaries[\s\S]{0,800}?Updated ([A-Za-z]+ \d{1,2}, \d{4})/i);if(match){const t=Date.parse(match[1]);if(Number.isFinite(t))sourceUpdatedAt=new Date(t).toISOString()}}
+    if(metaResponse?.ok){const page=await metaResponse.text();const match=page.match(/Licensed Dispensaries[\s\S]{0,800}?Updated ([A-Za-z]+ \d{1,2}, \d{4})/i);if(match){const t=Date.parse(match[1]);if(Number.isFinite(t))sourceUpdatedAt=new Date(t).toISOString()}}
     return {rows:parseCsv(csv),sourceUpdatedAt};
   }
 
