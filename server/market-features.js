@@ -303,8 +303,16 @@ module.exports = async function registerMarketFeatures(app, deps) {
   app.get('/api/market-pulse/weekly', async (req,res) => {
     try {
       const q=await pool.query('SELECT snapshot_day,total_licenses,active_retail,new_licenses_7d,source_fetched_at FROM market_pulse_snapshots ORDER BY snapshot_day DESC LIMIT 7');
+      const trend=await pool.query(`SELECT AVG(price_per_gram) FILTER (WHERE observed_at >= now()-interval '7 days') AS current_avg,
+        AVG(price_per_gram) FILTER (WHERE observed_at >= now()-interval '14 days' AND observed_at < now()-interval '7 days') AS previous_avg,
+        COUNT(*) FILTER (WHERE observed_at >= now()-interval '7 days' AND price_per_gram IS NOT NULL)::int AS current_observations
+        FROM market_price_observations`);
+      const t=trend.rows[0]||{};
+      const current=t.current_avg===null?null:Number(t.current_avg),previous=t.previous_avg===null?null:Number(t.previous_avg);
+      const priceChangePct=current!==null&&previous!==null&&previous>0?Number(((current-previous)/previous*100).toFixed(2)):null;
       res.json({title:'NY Market Pulse',generatedAt:new Date().toISOString(),source:'New York State OCM / Open Data',snapshots:q.rows.reverse(),
-        note:'A weekly report requires at least seven days of collected daily snapshots. Until then, only current official counts are available; openings are not inferred from license counts.'});
+        priceTrend:{currentAveragePerGram:current,previousAveragePerGram:previous,changePercent:priceChangePct,currentObservations:Number(t.current_observations||0)},
+        note:'A weekly report requires seven days of daily snapshots. Price movement compares observed price-per-gram records across the latest and preceding seven-day windows. Openings are not inferred from license issuance alone.'});
     } catch(e) { res.status(500).json({error:'Weekly report unavailable.'}); }
   });
 
