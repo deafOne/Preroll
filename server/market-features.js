@@ -77,7 +77,9 @@ module.exports = async function registerMarketFeatures(app, deps) {
   const isRetail = row => /adult.?use.*retail|retail.*dispensary|au retail/i.test(licenseType(row));
   const classify = row => {
     const s = licenseStatus(row).toLowerCase();
-    if (/inactive|suspend|revok|cancel|surrender|expired|denied|terminated/.test(s)) return 'inactive';
+    const op = String(row.operational_status || row.operating_status || '').toLowerCase();
+    if (/non.?operational|not operational|inactive|closed|suspend|revok|cancel|surrender|expired|denied|terminated/.test(op+' '+s)) return 'inactive';
+    if (/operational/.test(op)) return 'active';
     if (/active|operational|issued/.test(s)) return 'active';
     if (/pending|provisional|application|conditional/.test(s)) return 'pending';
     return 'status_unconfirmed';
