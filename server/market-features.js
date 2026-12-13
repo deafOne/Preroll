@@ -103,7 +103,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
     ]);
     if(!response.ok)throw new Error('FindWeedNY directory returned HTTP '+response.status);
     const csv=await response.text();let sourceUpdatedAt=null;
-    if(metaResponse.ok){const page=await metaResponse.text();const match=page.match(/Licensed Dispensaries[\\s\\S]{0,800}?Updated ([A-Za-z]+ \\d{1,2}, \\d{4})/i);if(match){const t=Date.parse(match[1]);if(Number.isFinite(t))sourceUpdatedAt=new Date(t).toISOString()}}
+    if(metaResponse.ok){const page=await metaResponse.text();const match=page.match(/Licensed Dispensaries[\s\S]{0,800}?Updated ([A-Za-z]+ \d{1,2}, \d{4})/i);if(match){const t=Date.parse(match[1]);if(Number.isFinite(t))sourceUpdatedAt=new Date(t).toISOString()}}
     return {rows:parseCsv(csv),sourceUpdatedAt};
   }
 
