@@ -26,6 +26,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   \`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS strain_profiles(name_key TEXT PRIMARY KEY,strain_name VARCHAR(180) NOT NULL,thc JSONB,terpenes JSONB,cbd JSONB,source_url TEXT,source VARCHAR(40) NOT NULL DEFAULT 'StrainAPI',source_updated_at TIMESTAMPTZ,fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_market_price_key_time ON market_price_observations(product_key, observed_at DESC)');
   await pool.query('CREATE INDEX IF NOT EXISTS idx_market_price_observed ON market_price_observations(observed_at DESC)');
   await pool.query(\`
