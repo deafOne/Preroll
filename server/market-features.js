@@ -35,7 +35,8 @@ module.exports = async function registerMarketFeatures(app, deps) {
   const classify = row => {
     const status = licenseStatus(row).toLowerCase();
     const operational = String(row.operational_status || row.operating_status || '').toLowerCase();
-    if (/non.?operational|not operational|inactive|closed|suspend|revok|cancel|surrender|expired|denied|terminated/.test(operational + ' ' + status)) return 'inactive';
+    if (/non.?operational|not operational/.test(operational) && /active|issued/.test(status)) return 'licensed_not_operational';
+    if (/inactive|closed|suspend|revok|cancel|surrender|expired|denied|terminated/.test(operational + ' ' + status)) return 'inactive';
     if (/operational/.test(operational)) return 'active';
     if (/active|operational|issued/.test(status)) return 'active';
     if (/pending|provisional|application|conditional/.test(status)) return 'pending';
