@@ -395,12 +395,15 @@ module.exports = async function registerMarketFeatures(app, deps) {
         AVG(price_per_gram) FILTER (WHERE observed_at >= now()-interval '14 days' AND observed_at < now()-interval '7 days') AS previous_avg,
         COUNT(*) FILTER (WHERE observed_at >= now()-interval '7 days' AND price_per_gram IS NOT NULL)::int AS current_observations
         FROM market_price_observations`);
+      let newOpenings7d=null,openingDataSource=null;
+      try{const rows=await cached('findweedny-geocoded-directory',24*60*60*1000,fetchFindWeedNYDirectory);const dates=rows.map(r=>Date.parse(r.retailDateOpenedToPublic||r.retail_date_opened_to_public||r.openedDate||r.opened_date||'' )).filter(Number.isFinite);newOpenings7d=dates.filter(t=>t>=Date.now()-7*86400000).length;openingDataSource='FindWeedNY published retail opening dates (third-party compiled)'}catch(e){console.warn('Opening-date feed unavailable:',e.message)}
       const t=trend.rows[0]||{};
       const current=t.current_avg===null?null:Number(t.current_avg),previous=t.previous_avg===null?null:Number(t.previous_avg);
       const priceChangePct=current!==null&&previous!==null&&previous>0?Number(((current-previous)/previous*100).toFixed(2)):null;
       res.json({title:'NY Market Pulse',generatedAt:new Date().toISOString(),source:'New York State OCM / Open Data',snapshots:q.rows.reverse(),
         priceTrend:{currentAveragePerGram:current,previousAveragePerGram:previous,changePercent:priceChangePct,currentObservations:Number(t.current_observations||0)},
-        note:'A weekly report requires seven days of daily snapshots. Price movement compares observed price-per-gram records across the latest and preceding seven-day windows. Openings are not inferred from license issuance alone.'});
+        newOpenings7d,openingDataSource,
+        note:'A weekly report requires seven days of daily snapshots. Price movement compares observed price-per-gram records across the latest and preceding seven-day windows. New openings are counted only from published retail opening dates when present; license issuance is reported separately and is not treated as an opening.'});
     } catch(e) { res.status(500).json({error:'Weekly report unavailable.'}); }
   });
 
