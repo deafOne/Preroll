@@ -97,9 +97,14 @@ module.exports = async function registerMarketFeatures(app, deps) {
     return rows.map(values=>Object.fromEntries(headers.map((h,i)=>[h,String(values[i]??'').trim()])));
   }
   async function fetchFindWeedNYDirectory(){
-    const response=await fetch('https://findweedny.com/data/dispensaries.csv',{headers:{'Accept':'text/csv','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)});
+    const [response,metaResponse]=await Promise.all([
+      fetch('https://findweedny.com/data/dispensaries.csv',{headers:{'Accept':'text/csv','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)}),
+      fetch('https://findweedny.com/data',{headers:{'Accept':'text/html','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)})
+    ]);
     if(!response.ok)throw new Error('FindWeedNY directory returned HTTP '+response.status);
-    return parseCsv(await response.text());
+    const csv=await response.text();let sourceUpdatedAt=null;
+    if(metaResponse.ok){const page=await metaResponse.text();const match=page.match(/Licensed Dispensaries[\\s\\S]{0,800}?Updated ([A-Za-z]+ \\d{1,2}, \\d{4})/i);if(match){const t=Date.parse(match[1]);if(Number.isFinite(t))sourceUpdatedAt=new Date(t).toISOString()}}
+    return {rows:parseCsv(csv),sourceUpdatedAt};
   }
 
   const norm = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -359,9 +364,9 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const data=await cached('nylicenses',10*60*1000,getNyLicenses);
       let geo=new Map(),geoUpdatedAt=null;
       try{
-        const rows=await cached('findweedny-geocoded-directory',24*60*60*1000,fetchFindWeedNYDirectory);
+        const dataset=await cached('findweedny-geocoded-directory',24*60*60*1000,fetchFindWeedNYDirectory),rows=dataset.rows||[];
         for(const row of rows){const key=String(row.id||row.licenseNumber||row.license_number||'').trim().toLowerCase();if(key)geo.set(key,row)}
-        geoUpdatedAt='FindWeedNY public CSV cached for 24 hours';
+        geoUpdatedAt=dataset.sourceUpdatedAt||'publication date not supplied';
       }catch(e){console.warn('Optional FindWeedNY geocodes unavailable:',e.message)}
       const records=(data.licenses||[]).filter(isActiveRetailLicense).map(row=>{
         const base=publicDispensaryRecord(row),extra=geo.get(String(base.licenseNumber||'').toLowerCase())||{};
@@ -396,7 +401,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
         COUNT(*) FILTER (WHERE observed_at >= now()-interval '7 days' AND price_per_gram IS NOT NULL)::int AS current_observations
         FROM market_price_observations`);
       let newOpenings7d=null,openingDataSource=null;
-      try{const rows=await cached('findweedny-geocoded-directory',24*60*60*1000,fetchFindWeedNYDirectory);const dates=rows.map(r=>Date.parse(r.retailDateOpenedToPublic||r.retail_date_opened_to_public||r.openedDate||r.opened_date||'' )).filter(Number.isFinite);newOpenings7d=dates.filter(t=>t>=Date.now()-7*86400000).length;openingDataSource='FindWeedNY published retail opening dates (third-party compiled)'}catch(e){console.warn('Opening-date feed unavailable:',e.message)}
+      try{const dataset=await cached('findweedny-geocoded-directory',24*60*60*1000,fetchFindWeedNYDirectory);const rows=dataset.rows||[],updated=dataset.sourceUpdatedAt?Date.parse(dataset.sourceUpdatedAt):NaN;if(Number.isFinite(updated)&&Date.now()-updated<=7*86400000){const dates=rows.map(r=>Date.parse(r.retailDateOpenedToPublic||r.retail_date_opened_to_public||r.openedDate||r.opened_date||'')).filter(Number.isFinite);newOpenings7d=dates.filter(t=>t>=Date.now()-7*86400000).length;openingDataSource='FindWeedNY published retail opening dates · dataset updated '+new Date(updated).toLocaleDateString()}else{openingDataSource=Number.isFinite(updated)?'FindWeedNY dataset last updated '+new Date(updated).toLocaleDateString()+'; too old for a current 7-day count':'FindWeedNY publication date unavailable; no 7-day opening count shown'}}catch(e){console.warn('Opening-date feed unavailable:',e.message)}
       const t=trend.rows[0]||{};
       const current=t.current_avg===null?null:Number(t.current_avg),previous=t.previous_avg===null?null:Number(t.previous_avg);
       const priceChangePct=current!==null&&previous!==null&&previous>0?Number(((current-previous)/previous*100).toFixed(2)):null;
