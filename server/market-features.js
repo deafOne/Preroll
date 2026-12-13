@@ -7,7 +7,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
     return;
   }
 
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS market_price_observations (
       id BIGSERIAL PRIMARY KEY,
       product_key CHAR(64) NOT NULL,
@@ -25,11 +25,11 @@ module.exports = async function registerMarketFeatures(app, deps) {
       provider VARCHAR(40),
       observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
-  \`);
+  `);
   await pool.query(`CREATE TABLE IF NOT EXISTS strain_profiles(name_key TEXT PRIMARY KEY,strain_name VARCHAR(180) NOT NULL,thc JSONB,terpenes JSONB,cbd JSONB,source_url TEXT,source VARCHAR(40) NOT NULL DEFAULT 'StrainAPI',source_updated_at TIMESTAMPTZ,fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())`);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_market_price_key_time ON market_price_observations(product_key, observed_at DESC)');
   await pool.query('CREATE INDEX IF NOT EXISTS idx_market_price_observed ON market_price_observations(observed_at DESC)');
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS market_price_alerts (
       id BIGSERIAL PRIMARY KEY,
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -41,8 +41,8 @@ module.exports = async function registerMarketFeatures(app, deps) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       UNIQUE(user_id, product_key)
     )
-  \`);
-  await pool.query(\`
+  `);
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS market_pulse_snapshots (
       snapshot_day DATE PRIMARY KEY,
       total_licenses INTEGER NOT NULL,
@@ -52,22 +52,22 @@ module.exports = async function registerMarketFeatures(app, deps) {
       source_fetched_at TIMESTAMPTZ NOT NULL,
       payload JSONB NOT NULL DEFAULT '{}'::jsonb
     )
-  \`);
-  await pool.query(\`
+  `);
+  await pool.query(`
     ALTER TABLE reviews ADD COLUMN IF NOT EXISTS dispensary_license VARCHAR(100);
     ALTER TABLE reviews ADD COLUMN IF NOT EXISTS product_name VARCHAR(180);
     ALTER TABLE reviews ADD COLUMN IF NOT EXISTS purchase_verified BOOLEAN NOT NULL DEFAULT false;
     ALTER TABLE reviews ADD COLUMN IF NOT EXISTS verification_note VARCHAR(240)
-  \`);
+  `);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_reviews_dispensary ON reviews(dispensary_license, created_at DESC)');
-  await pool.query(\`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS market_widget_events (
       id BIGSERIAL PRIMARY KEY,
       widget VARCHAR(40) NOT NULL,
       origin VARCHAR(240),
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
-  \`);
+  `);
 
   const norm = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
   const licenseNumber = row => String(row.license_number || row.license_no || row.license_id || '').trim();
@@ -98,11 +98,11 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const price = Number(p.price), weightGrams = grams(p.weight);
       if (!p.productName || !p.retailerName || !Number.isFinite(price) || price <= 0) continue;
       const key = hash([norm(p.productName),norm(p.brand),String(weightGrams || p.weight || ''),norm(p.retailerName),norm(p.licenseNumber)].join('|'));
-      await pool.query(\`
+      await pool.query(`
         INSERT INTO market_price_observations
           (product_key,product_name,brand,retailer_name,license_number,address,city,weight,weight_grams,price,price_per_gram,product_url,provider,observed_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14::timestamptz,now()))
-      \`, [key,String(p.productName).slice(0,180),String(p.brand||'').slice(0,120),String(p.retailerName).slice(0,180),
+      `, [key,String(p.productName).slice(0,180),String(p.brand||'').slice(0,120),String(p.retailerName).slice(0,180),
         String(p.licenseNumber||'').slice(0,100),String(p.address||'').slice(0,180),String(p.city||'').slice(0,100),
         String(p.weight||'').slice(0,40),weightGrams,price,weightGrams?Number((price/weightGrams).toFixed(4)):null,
         safeHttpUrl(p.productUrl)||null,String(p.menuProvider||'').slice(0,40),p.checkedAt||null]);
@@ -158,13 +158,13 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const payload = {source:data.source,sourceFetchedAt:data.fetchedAt,totalRetailLicenses:retail.length,activeRetail:active.length,
         otherStatus:retail.length-active.length,newLicenses7d:new7,previousSnapshot:previous.rows[0]||null,
         methodology:'Counts are calculated from the current OCM/Open Data retail-license feed. New-license count uses published issue/creation dates when present; it is not a confirmed opening count.'};
-      await pool.query(\`
+      await pool.query(`
         INSERT INTO market_pulse_snapshots(snapshot_day,total_licenses,active_retail,pending_or_other_retail,new_licenses_7d,source_fetched_at,payload)
         VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)
         ON CONFLICT(snapshot_day) DO UPDATE SET total_licenses=EXCLUDED.total_licenses,active_retail=EXCLUDED.active_retail,
           pending_or_other_retail=EXCLUDED.pending_or_other_retail,new_licenses_7d=EXCLUDED.new_licenses_7d,
           source_fetched_at=EXCLUDED.source_fetched_at,payload=EXCLUDED.payload
-      \`,[today,retail.length,active.length,retail.length-active.length,new7,data.fetchedAt,JSON.stringify(payload)]);
+      `,[today,retail.length,active.length,retail.length-active.length,new7,data.fetchedAt,JSON.stringify(payload)]);
       const history = await pool.query('SELECT snapshot_day,total_licenses,active_retail,new_licenses_7d,source_fetched_at FROM market_pulse_snapshots ORDER BY snapshot_day DESC LIMIT 12');
       res.setHeader('Cache-Control','no-store');
       res.json({...payload,history:history.rows.reverse()});
@@ -201,10 +201,10 @@ module.exports = async function registerMarketFeatures(app, deps) {
     try {
       const key = String(req.query.key || '').trim().slice(0,64);
       if (!/^[a-f0-9]{64}$/.test(key)) return res.status(400).json({error:'A valid product key is required.'});
-      const q = await pool.query(\`
+      const q = await pool.query(`
         SELECT product_name,brand,retailer_name,weight,price,price_per_gram,observed_at,product_url,provider
         FROM market_price_observations WHERE product_key=$1 ORDER BY observed_at DESC LIMIT 180
-      \`,[key]);
+      `,[key]);
       res.json({history:q.rows.reverse(),observations:q.rowCount});
     } catch(e) { res.status(500).json({error:'Price history could not be loaded.'}); }
   });
@@ -219,12 +219,12 @@ module.exports = async function registerMarketFeatures(app, deps) {
     try {
       const key=String(req.body?.productKey||'').trim(), label=String(req.body?.productLabel||'').trim().slice(0,240), target=Number(req.body?.targetPrice);
       if(!/^[a-f0-9]{64}$/.test(key)||!label||!Number.isFinite(target)||target<=0||target>10000) return res.status(400).json({error:'Provide a valid product and target price.'});
-      const q=await pool.query(\`
+      const q=await pool.query(`
         INSERT INTO market_price_alerts(user_id,product_key,product_label,target_price)
         VALUES($1,$2,$3,$4)
         ON CONFLICT(user_id,product_key) DO UPDATE SET product_label=EXCLUDED.product_label,target_price=EXCLUDED.target_price,active=true
         RETURNING id,product_key,product_label,target_price,active,created_at
-      \`,[req.user.id,key,label,target]);
+      `,[req.user.id,key,label,target]);
       res.status(201).json({alert:q.rows[0],delivery:'in-app watchlist only'});
     } catch(e) { res.status(500).json({error:'Price alert could not be saved.'}); }
   });
@@ -242,10 +242,10 @@ module.exports = async function registerMarketFeatures(app, deps) {
       if(license){args.push(license);where.push('dispensary_license=$'+args.length)}
       if(product){args.push(product);where.push('product_name ILIKE $'+args.length)}
       args.push(Math.min(100,Math.max(1,Number.parseInt(req.query.limit,10)||50)));
-      const q=await pool.query(\`
+      const q=await pool.query(`
         SELECT id,strain,product_name,dispensary_license,author,text,overall,burn,flavor,value,purchase_verified,created_at
-        FROM reviews \${where.length?'WHERE '+where.join(' AND '):''} ORDER BY created_at DESC LIMIT $\${args.length}
-      \`,args);
+        FROM reviews ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY created_at DESC LIMIT $${args.length}
+      `,args);
       res.json({reviews:q.rows,verification:'A verified-purchase label is shown only after a retailer/POS receipt integration confirms the transaction.'});
     } catch(e) { res.status(500).json({error:'Product reviews could not be loaded.'}); }
   });
@@ -260,11 +260,11 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const data=await cached('nylicenses',10*60*1000,getNyLicenses);
       const match=(data.licenses||[]).find(r=>licenseNumber(r).toLowerCase()===license.toLowerCase()&&isActiveRetailLicense(r));
       if(!match) return res.status(400).json({error:'Reviews can only be linked to a currently active OCM adult-use retail license.'});
-      const q=await pool.query(\`
+      const q=await pool.query(`
         INSERT INTO reviews(strain,author,text,overall,burn,flavor,value,dispensary_license,product_name,purchase_verified)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,false)
         RETURNING id,strain,author,text,overall,burn,flavor,value,dispensary_license,product_name,purchase_verified,created_at
-      \`,[strain,req.user.username,review,...scores,license,product]);
+      `,[strain,req.user.username,review,...scores,license,product]);
       res.status(201).json({review:q.rows[0],notice:'Review saved as a community review. Purchase is not verified; no verified-purchase badge is applied.'});
     } catch(e) { res.status(500).json({error:'Product review could not be saved.'}); }
   });
@@ -281,10 +281,10 @@ module.exports = async function registerMarketFeatures(app, deps) {
 
   app.get('/api/widgets/price-ticker', async (req,res) => {
     try {
-      const q=await pool.query(\`
+      const q=await pool.query(`
         SELECT DISTINCT ON (product_key) product_key,product_name,brand,retailer_name,weight,price,price_per_gram,observed_at,product_url
         FROM market_price_observations ORDER BY product_key,observed_at DESC LIMIT 20
-      \`);
+      `);
       res.setHeader('Access-Control-Allow-Origin','*');
       res.setHeader('Cache-Control','public,max-age=120');
       res.json({source:'Observed public retailer menu listings',updatedAt:new Date().toISOString(),products:q.rows});
