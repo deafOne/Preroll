@@ -34,7 +34,8 @@ async function loadPulse(){
   }).join(''):'<p class="mp-status">Daily history is being collected. Check back after the next daily snapshot.</p>';
   const w=await api('/api/market-pulse/weekly'),t=w.priceTrend||{};
   $('pulsePriceTrend').textContent=t.changePercent===null||t.changePercent===undefined?'—':(t.changePercent>0?'+':'')+t.changePercent+'%';
-  $('pulseMethod').textContent=w.note;
+  $('pulseOpenings').textContent=w.newOpenings7d===null||w.newOpenings7d===undefined?'—':Number(w.newOpenings7d).toLocaleString();
+  $('pulseMethod').textContent=w.note+' Opening dates: '+(w.openingDataSource||'not available')+'.';
  }catch(err){status($('pulseStatus'),err.message)}
 }
 $('matchForm').addEventListener('submit',async e=>{
