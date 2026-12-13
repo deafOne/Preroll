@@ -355,8 +355,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
         const updated=dataset.sourceUpdatedAt ? Date.parse(dataset.sourceUpdatedAt) : NaN;
         if (Number.isFinite(updated) && Date.now()-updated<=7*86400000) {
           const dates=rows.map(r => Date.parse(r.retailDateOpenedToPublic || r.retail_date_opened_to_public || r.openedDate || r.opened_date || '')).filter(Number.isFinite);
-          newOpenings7d=dates.filter(t => t>=Date.now()-7*86400000).length;
-          openingDataSource='FindWeedNY published retail opening dates · dataset updated '+new Date(updated).toLocaleDateString();
+          if(dates.length){newOpenings7d=dates.filter(t => t>=Date.now()-7*86400000).length;openingDataSource='FindWeedNY published retail opening dates · dataset updated '+new Date(updated).toLocaleDateString()}else{openingDataSource='No published retail opening dates found in the current FindWeedNY dataset'}
         } else {
           openingDataSource=Number.isFinite(updated) ? 'FindWeedNY dataset last updated '+new Date(updated).toLocaleDateString()+'; too old for a current 7-day count' : 'FindWeedNY publication date unavailable; no 7-day opening count shown';
         }
