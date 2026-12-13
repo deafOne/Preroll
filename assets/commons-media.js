@@ -67,7 +67,7 @@
     else if(motif==='safety')art='<path d="M0 -48L42 -32v32q-4 33-42 53Q-38 33-42 0v-32z" fill="hsl('+hue2+',38%,43%)" stroke="#e9f1e7" stroke-width="3"/><path d="M-19 0l13 14 26-29" fill="none" stroke="#f5f4e8" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>';
     else art='<g transform="scale('+scale+')">'+leaf+'<g transform="rotate(60)">'+leaf+'</g><g transform="rotate(120)">'+leaf+'</g><g transform="rotate(180)">'+leaf+'</g><g transform="rotate(240)">'+leaf+'</g><g transform="rotate(300)">'+leaf+'</g><circle r="9" fill="#e6d8a8"/></g>';
     const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="hsl('+hue+',24%,15%)"/><stop offset="1" stop-color="hsl('+hue2+',30%,25%)"/></linearGradient><pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#fff" opacity=".12"/></pattern></defs><rect width="640" height="360" fill="url(#bg)"/><rect width="640" height="360" fill="url(#dots)"/><circle cx="500" cy="150" r="118" fill="hsl('+hue2+',35%,55%)" opacity=".16"/><circle cx="500" cy="150" r="88" fill="none" stroke="#dce8d9" opacity=".35" stroke-width="2"/><g transform="translate(500 150) rotate('+angle+')" >'+art+'</g><path d="M36 275h568" stroke="#dce8d9" opacity=".25"/><text x="38" y="66" fill="#c4d9c5" font-family="Arial,sans-serif" font-size="16" letter-spacing="4">'+safeCategory.toUpperCase()+'</text><text x="38" y="220" fill="#fff" font-family="Arial,sans-serif" font-size="29" font-weight="700">'+safeTitle+'</text><text x="38" y="312" fill="#dce8d9" font-family="Arial,sans-serif" font-size="13" letter-spacing="3">PREROLL.ORG  •  LEARNING LIBRARY</text></svg>';
-    return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    return svg;
   }
   async function loadStrainImage(name,wrap){
     if(!wrap)return;
@@ -82,11 +82,11 @@
     img.addEventListener('error',()=>{wrap.innerHTML='<div class="strain-photo-fallback">Image unavailable.<br><a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open strain image search ↗</a></div>'},{once:true});
   }
   function guideMarkup(guide){
-    const title=plain(guide.title).replace(/^Image Not Found\s*/i,'')||'Cannabis education guide';
+    const title=plain(guide.title).replace(/^Image Not Found\\s*/i,'')||'Cannabis education guide';
     const category=plain(guide.category||'Cannabis education');
-    const query=(title+' cannabis '+category).trim();
-    const fallback=topicIllustration(title,category,guide.guideId||title+'|'+category);
-    return '<div class="guide-image-slot" data-commons-guide data-title="'+esc(title)+'" data-category="'+esc(category)+'"><img class="guide-stock-image guide-fallback-image" src="'+fallback+'" alt="'+esc(title)+' — original topic illustration" loading="lazy" decoding="async"><p class="commons-attribution">Original Preroll topic illustration</p></div>';
+    const artwork=topicIllustration(title,category,guide.guideId||title+'|'+category);
+    const accessible=artwork.replace('<svg xmlns=','<svg role="img" aria-label="'+esc(title)+' — '+esc(category)+' educational illustration" class="guide-stock-image" xmlns=');
+    return '<div class="guide-image-slot" data-commons-guide>'+accessible+'<p class="commons-attribution">Original Preroll.org topic illustration</p></div>';
   }
   function imageLoads(url){
     return new Promise(resolve=>{
@@ -113,14 +113,8 @@
     }
   }
   function observeGuideImages(root){
-    const slots=[...(root||document).querySelectorAll('[data-commons-guide]')];
-    if(!('IntersectionObserver' in window)){slots.forEach(loadGuideSlot);return;}
-    const observer=new IntersectionObserver(entries=>{
-      entries.forEach(entry=>{
-        if(entry.isIntersecting){observer.unobserve(entry.target);loadGuideSlot(entry.target);}
-      });
-    },{rootMargin:'300px'});
-    slots.forEach(slot=>observer.observe(slot));
+    // Artwork is rendered inline by Preroll; no third-party image request or lazy lookup is needed.
+    return;
   }
   window.PrerollCommons={searchUrl,loadStrainImage,guideMarkup,observeGuideImages};
 })();
