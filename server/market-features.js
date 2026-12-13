@@ -31,7 +31,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
   const licenseNumber = row => String(row.license_number || row.license_no || row.license_id || '').trim();
   const licenseType = row => String(row.license_type || row.license_category || row.type || '').trim();
   const licenseStatus = row => String(row.license_status || row.status || row.current_status || '').trim();
-  const isRetail = row => /adult.?use.*retail|retail.*dispensary|au retail/i.test(licenseType(row));
+  const isRetail = row => {const type=licenseType(row),purpose=String(row.business_purpose||row.businessPurpose||'')+' '+JSON.stringify(row.activities||row.business_activities||'');return /adult.?use.*(retail|dispensary)|retail.*dispensary|au retail/i.test(type)||(/adult.?use.*microbusiness/i.test(type)&&/retail/i.test(purpose));};
   const classify = row => {
     const status = licenseStatus(row).toLowerCase();
     const operational = String(row.operational_status || row.operating_status || '').toLowerCase();
