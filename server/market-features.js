@@ -1,0 +1,275 @@
+'use strict';
+
+module.exports = async function registerMarketFeatures(app, deps) {
+  const { pool, auth, rateLimitWrites, cached, getNyLicenses, isActiveRetailLicense, publicDispensaryRecord, safeHttpUrl } = deps;
+  if (!pool) {
+    console.warn('NY Market Pulse features are running without database persistence.');
+    return;
+  }
+
+  await pool.query(\`
+    CREATE TABLE IF NOT EXISTS market_price_observations (
+      id BIGSERIAL PRIMARY KEY,
+      product_key CHAR(64) NOT NULL,
+      product_name VARCHAR(180) NOT NULL,
+      brand VARCHAR(120),
+      retailer_name VARCHAR(180) NOT NULL,
+      license_number VARCHAR(100),
+      address VARCHAR(180),
+      city VARCHAR(100),
+      weight VARCHAR(40),
+      weight_grams NUMERIC(10,3),
+      price NUMERIC(10,2) NOT NULL,
+      price_per_gram NUMERIC(10,4),
+      product_url TEXT,
+      provider VARCHAR(40),
+      observed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  \`);
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_market_price_key_time ON market_price_observations(product_key, observed_at DESC)');
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_market_price_observed ON market_price_observations(observed_at DESC)');
+  await pool.query(\`
+    CREATE TABLE IF NOT EXISTS market_price_alerts (
+      id BIGSERIAL PRIMARY KEY,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_key CHAR(64) NOT NULL,
+      product_label VARCHAR(240) NOT NULL,
+      target_price NUMERIC(10,2) NOT NULL CHECK (target_price > 0),
+      active BOOLEAN NOT NULL DEFAULT true,
+      last_notified_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE(user_id, product_key)
+    )
+  \`);
+  await pool.query(\`
+    CREATE TABLE IF NOT EXISTS market_pulse_snapshots (
+      snapshot_day DATE PRIMARY KEY,
+      total_licenses INTEGER NOT NULL,
+      active_retail INTEGER NOT NULL,
+      pending_or_other_retail INTEGER NOT NULL,
+      new_licenses_7d INTEGER NOT NULL DEFAULT 0,
+      source_fetched_at TIMESTAMPTZ NOT NULL,
+      payload JSONB NOT NULL DEFAULT '{}'::jsonb
+    )
+  \`);
+  await pool.query(\`
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS dispensary_license VARCHAR(100);
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS product_name VARCHAR(180);
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS purchase_verified BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE reviews ADD COLUMN IF NOT EXISTS verification_note VARCHAR(240)
+  \`);
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_reviews_dispensary ON reviews(dispensary_license, created_at DESC)');
+  await pool.query(\`
+    CREATE TABLE IF NOT EXISTS market_widget_events (
+      id BIGSERIAL PRIMARY KEY,
+      widget VARCHAR(40) NOT NULL,
+      origin VARCHAR(240),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  \`);
+
+  const norm = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
+  const licenseNumber = row => String(row.license_number || row.license_no || row.license_id || '').trim();
+  const licenseType = row => String(row.license_type || row.license_category || row.type || '').trim();
+  const licenseStatus = row => String(row.license_status || row.status || row.current_status || '').trim();
+  const isRetail = row => /adult.?use.*retail|retail.*dispensary|au retail/i.test(licenseType(row));
+  const classify = row => {
+    const s = licenseStatus(row).toLowerCase();
+    if (/active|operational|issued/.test(s)) return 'active';
+    if (/suspend|revok|cancel|surrender|expired|denied|inactive|terminated/.test(s)) return 'inactive';
+    if (/pending|provisional|application|conditional/.test(s)) return 'pending';
+    return 'status_unconfirmed';
+  };
+  const grams = value => {
+    const s = String(value || '').toLowerCase().replace(/\s/g, '');
+    const f = {'1/8oz':3.5,'⅛oz':3.5,'1/4oz':7,'¼oz':7,'1/2oz':14,'½oz':14,'1oz':28,'ounce':28,'1/8':3.5,'1/4':7,'1/2':14};
+    if (f[s]) return f[s];
+    const g = s.match(/([0-9]*\.?[0-9]+)(g|gram|grams)$/);
+    if (g) return Number(g[1]);
+    const oz = s.match(/([0-9]*\.?[0-9]+)(oz|ounce|ounces)$/);
+    return oz ? Number(oz[1]) * 28.3495 : null;
+  };
+  const hash = value => require('crypto').createHash('sha256').update(value).digest('hex');
+
+  async function savePrices(products) {
+    const rows = (Array.isArray(products) ? products : []).slice(0, 250);
+    for (const p of rows) {
+      const price = Number(p.price), weightGrams = grams(p.weight);
+      if (!p.productName || !p.retailerName || !Number.isFinite(price) || price <= 0) continue;
+      const key = hash([norm(p.productName),norm(p.brand),String(weightGrams || p.weight || ''),norm(p.retailerName),norm(p.licenseNumber)].join('|'));
+      await pool.query(\`
+        INSERT INTO market_price_observations
+          (product_key,product_name,brand,retailer_name,license_number,address,city,weight,weight_grams,price,price_per_gram,product_url,provider,observed_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14::timestamptz,now()))
+      \`, [key,String(p.productName).slice(0,180),String(p.brand||'').slice(0,120),String(p.retailerName).slice(0,180),
+        String(p.licenseNumber||'').slice(0,100),String(p.address||'').slice(0,180),String(p.city||'').slice(0,100),
+        String(p.weight||'').slice(0,40),weightGrams,price,weightGrams?Number((price/weightGrams).toFixed(4)):null,
+        safeHttpUrl(p.productUrl)||null,String(p.menuProvider||'').slice(0,40),p.checkedAt||null]);
+    }
+  }
+
+  // Persist only provider-returned listings; this does not generate or estimate prices.
+  const originalJson = app.response.json;
+  app.response.json = function patchedJson(body) {
+    if (this.req && this.req.method === 'GET' && this.req.path === '/api/market/flower' &&
+        body && Array.isArray(body.products) && body.products.length) {
+      const response = this;
+      savePrices(body.products).then(() => originalJson.call(response, body))
+        .catch(err => { console.error('Price-history snapshot write failed:', err.message); originalJson.call(response, body); });
+      return this;
+    }
+    return originalJson.call(this, body);
+  };
+
+  app.get('/api/ny/license-check', async (req,res) => {
+    try {
+      const q = norm(String(req.query.q || '').slice(0,140));
+      if (!q) return res.status(400).json({error:'Enter a dispensary name, address, or OCM license number.'});
+      const data = await cached('nylicenses',10*60*1000,getNyLicenses);
+      const records = (data.licenses || []).filter(isRetail).map(row => {
+        const rec = publicDispensaryRecord(row);
+        return {...rec, classification:classify(row), sourceStatus:licenseStatus(row), matchText:norm([rec.name,rec.address,rec.city,rec.county,rec.licenseNumber].join(' '))};
+      });
+      const matches = records.filter(r => r.matchText.includes(q) || norm(r.licenseNumber) === q.replace(/ /g,'')).slice(0,30);
+      res.setHeader('Cache-Control','no-store');
+      res.json({source:data.source,checkedAt:data.fetchedAt,query:q,matchCount:matches.length,
+        result:matches.length?'matched':'not_found',
+        message:matches.length?'Matched against the current New York OCM retail-license dataset.':'No matching adult-use retail license was found. This is not proof that a business is unlicensed; confirm directly with OCM.',
+        dispensaries:matches.map(({matchText,...r})=>r)});
+    } catch(e) { res.status(502).json({error:'The current OCM license dataset could not be checked.'}); }
+  });
+
+  app.get('/api/market-pulse', async (req,res) => {
+    try {
+      const data = await cached('nylicenses',10*60*1000,getNyLicenses);
+      const retail = (data.licenses || []).filter(isRetail);
+      const active = retail.filter(r => classify(r) === 'active');
+      const today = new Date().toISOString().slice(0,10);
+      const previous = await pool.query('SELECT total_licenses,active_retail,snapshot_day FROM market_pulse_snapshots ORDER BY snapshot_day DESC LIMIT 1');
+      let new7 = 0;
+      const dated = retail.map(r => {
+        const raw = r.license_issue_date || r.issue_date || r.issued_date || r.created_date || r.application_date;
+        const t = raw ? Date.parse(raw) : NaN;
+        return Number.isFinite(t) ? t : null;
+      }).filter(Boolean);
+      if (dated.length) new7 = dated.filter(t => t >= Date.now()-7*86400000).length;
+      const payload = {source:data.source,sourceFetchedAt:data.fetchedAt,totalRetailLicenses:retail.length,activeRetail:active.length,
+        otherStatus:retail.length-active.length,newLicenses7d:new7,previousSnapshot:previous.rows[0]||null,
+        methodology:'Counts are calculated from the current OCM/Open Data retail-license feed. New-license count uses published issue/creation dates when present; it is not a confirmed opening count.'};
+      await pool.query(\`
+        INSERT INTO market_pulse_snapshots(snapshot_day,total_licenses,active_retail,pending_or_other_retail,new_licenses_7d,source_fetched_at,payload)
+        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)
+        ON CONFLICT(snapshot_day) DO UPDATE SET total_licenses=EXCLUDED.total_licenses,active_retail=EXCLUDED.active_retail,
+          pending_or_other_retail=EXCLUDED.pending_or_other_retail,new_licenses_7d=EXCLUDED.new_licenses_7d,
+          source_fetched_at=EXCLUDED.source_fetched_at,payload=EXCLUDED.payload
+      \`,[today,retail.length,active.length,retail.length-active.length,new7,data.fetchedAt,JSON.stringify(payload)]);
+      const history = await pool.query('SELECT snapshot_day,total_licenses,active_retail,new_licenses_7d,source_fetched_at FROM market_pulse_snapshots ORDER BY snapshot_day DESC LIMIT 12');
+      res.setHeader('Cache-Control','no-store');
+      res.json({...payload,history:history.rows.reverse()});
+    } catch(e) { console.error('Market Pulse failed:',e.message);res.status(502).json({error:'Current OCM market data is unavailable.'}); }
+  });
+
+  app.get('/api/market/prices/history', async (req,res) => {
+    try {
+      const key = String(req.query.key || '').trim().slice(0,64);
+      if (!/^[a-f0-9]{64}$/.test(key)) return res.status(400).json({error:'A valid product key is required.'});
+      const q = await pool.query(\`
+        SELECT product_name,brand,retailer_name,weight,price,price_per_gram,observed_at,product_url,provider
+        FROM market_price_observations WHERE product_key=$1 ORDER BY observed_at DESC LIMIT 180
+      \`,[key]);
+      res.json({history:q.rows.reverse(),observations:q.rowCount});
+    } catch(e) { res.status(500).json({error:'Price history could not be loaded.'}); }
+  });
+
+  app.get('/api/market/price-alerts', auth, async (req,res) => {
+    try {
+      const q = await pool.query('SELECT id,product_key,product_label,target_price,active,created_at,last_notified_at FROM market_price_alerts WHERE user_id=$1 ORDER BY created_at DESC',[req.user.id]);
+      res.json({alerts:q.rows,delivery:'in-app watchlist only; email and web-push delivery are not configured'});
+    } catch(e) { res.status(500).json({error:'Price alerts could not be loaded.'}); }
+  });
+  app.post('/api/market/price-alerts', rateLimitWrites, auth, async (req,res) => {
+    try {
+      const key=String(req.body?.productKey||'').trim(), label=String(req.body?.productLabel||'').trim().slice(0,240), target=Number(req.body?.targetPrice);
+      if(!/^[a-f0-9]{64}$/.test(key)||!label||!Number.isFinite(target)||target<=0||target>10000) return res.status(400).json({error:'Provide a valid product and target price.'});
+      const q=await pool.query(\`
+        INSERT INTO market_price_alerts(user_id,product_key,product_label,target_price)
+        VALUES($1,$2,$3,$4)
+        ON CONFLICT(user_id,product_key) DO UPDATE SET product_label=EXCLUDED.product_label,target_price=EXCLUDED.target_price,active=true
+        RETURNING id,product_key,product_label,target_price,active,created_at
+      \`,[req.user.id,key,label,target]);
+      res.status(201).json({alert:q.rows[0],delivery:'in-app watchlist only'});
+    } catch(e) { res.status(500).json({error:'Price alert could not be saved.'}); }
+  });
+  app.delete('/api/market/price-alerts/:id', auth, async (req,res) => {
+    if(!/^[1-9][0-9]{0,17}$/.test(String(req.params.id))) return res.status(400).json({error:'Invalid alert ID.'});
+    try { await pool.query('DELETE FROM market_price_alerts WHERE id=$1 AND user_id=$2',[req.params.id,req.user.id]);res.json({ok:true}); }
+    catch(e) { res.status(500).json({error:'Price alert could not be deleted.'}); }
+  });
+
+  app.get('/api/community/product-reviews', async (req,res) => {
+    try {
+      const license=String(req.query.license||'').trim().slice(0,100);
+      const product=String(req.query.product||'').trim().slice(0,180);
+      const args=[],where=[];
+      if(license){args.push(license);where.push('dispensary_license=$'+args.length)}
+      if(product){args.push(product);where.push('product_name ILIKE $'+args.length)}
+      args.push(Math.min(100,Math.max(1,Number.parseInt(req.query.limit,10)||50)));
+      const q=await pool.query(\`
+        SELECT id,strain,product_name,dispensary_license,author,text,overall,burn,flavor,value,purchase_verified,created_at
+        FROM reviews \${where.length?'WHERE '+where.join(' AND '):''} ORDER BY created_at DESC LIMIT $\${args.length}
+      \`,args);
+      res.json({reviews:q.rows,verification:'A verified-purchase label is shown only after a retailer/POS receipt integration confirms the transaction.'});
+    } catch(e) { res.status(500).json({error:'Product reviews could not be loaded.'}); }
+  });
+  app.post('/api/community/product-reviews', rateLimitWrites, auth, async (req,res) => {
+    try {
+      const license=String(req.body?.licenseNumber||'').trim().slice(0,100);
+      const product=String(req.body?.productName||'').trim().slice(0,180);
+      const strain=String(req.body?.strain||'').trim().slice(0,80);
+      const review=String(req.body?.text||'').trim().slice(0,600);
+      const scores=['overall','burn','flavor','value'].map(k=>Number(req.body?.[k]));
+      if(!license||!product||!review||scores.some(v=>!Number.isInteger(v)||v<1||v>5)) return res.status(400).json({error:'Select a licensed dispensary, product, review text and four 1–5 scores.'});
+      const data=await cached('nylicenses',10*60*1000,getNyLicenses);
+      const match=(data.licenses||[]).find(r=>licenseNumber(r).toLowerCase()===license.toLowerCase()&&isActiveRetailLicense(r));
+      if(!match) return res.status(400).json({error:'Reviews can only be linked to a currently active OCM adult-use retail license.'});
+      const q=await pool.query(\`
+        INSERT INTO reviews(strain,author,text,overall,burn,flavor,value,dispensary_license,product_name,purchase_verified)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,false)
+        RETURNING id,strain,author,text,overall,burn,flavor,value,dispensary_license,product_name,purchase_verified,created_at
+      \`,[strain,req.user.username,review,...scores,license,product]);
+      res.status(201).json({review:q.rows[0],notice:'Review saved as a community review. Purchase is not verified; no verified-purchase badge is applied.'});
+    } catch(e) { res.status(500).json({error:'Product review could not be saved.'}); }
+  });
+
+  app.get('/api/widgets/dispensaries', async (req,res) => {
+    try {
+      const data=await cached('nylicenses',10*60*1000,getNyLicenses);
+      const records=(data.licenses||[]).filter(isActiveRetailLicense).map(publicDispensaryRecord).filter(x=>x.name&&x.licenseNumber);
+      res.setHeader('Access-Control-Allow-Origin','*');
+      res.setHeader('Cache-Control','public,max-age=300');
+      res.json({source:data.source,updatedAt:data.fetchedAt,count:records.length,dispensaries:records.slice(0,500)});
+    } catch(e) { res.status(502).json({error:'OCM directory widget data unavailable.'}); }
+  });
+
+  app.get('/api/widgets/price-ticker', async (req,res) => {
+    try {
+      const q=await pool.query(\`
+        SELECT DISTINCT ON (product_key) product_key,product_name,brand,retailer_name,weight,price,price_per_gram,observed_at,product_url
+        FROM market_price_observations ORDER BY product_key,observed_at DESC LIMIT 20
+      \`);
+      res.setHeader('Access-Control-Allow-Origin','*');
+      res.setHeader('Cache-Control','public,max-age=120');
+      res.json({source:'Observed public retailer menu listings',updatedAt:new Date().toISOString(),products:q.rows});
+    } catch(e) { res.status(500).json({error:'Price ticker data unavailable.'}); }
+  });
+
+  app.get('/api/market-pulse/weekly', async (req,res) => {
+    try {
+      const q=await pool.query('SELECT snapshot_day,total_licenses,active_retail,new_licenses_7d,source_fetched_at FROM market_pulse_snapshots ORDER BY snapshot_day DESC LIMIT 7');
+      res.json({title:'NY Market Pulse',generatedAt:new Date().toISOString(),source:'New York State OCM / Open Data',snapshots:q.rows.reverse(),
+        note:'A weekly report requires at least seven days of collected daily snapshots. Until then, only current official counts are available; openings are not inferred from license counts.'});
+    } catch(e) { res.status(500).json({error:'Weekly report unavailable.'}); }
+  });
+
+  console.log('Preroll NY Market Pulse, license checker, price-history and community endpoints registered.');
+};
