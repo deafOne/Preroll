@@ -850,7 +850,7 @@ app.get('/api/site/overview',async(req,res)=>{
   activeRetailLicenses:licenseData?activeRetail:null,
   licensedNotOperational:licenseData?Math.max(0,retailRows.length-activeRetail):null,
   newsStories:newsData?(newsData.articles||[]).length:null,
-  strainCatalog:dbCounts.strains??staticCatalog.total,
+  strainCatalog:dbCounts.strains>0?dbCounts.strains:staticCatalog.total,
   strainBackup:dbCounts.strainBackup,
   forumPosts:dbCounts.posts,
   communityReviews:dbCounts.reviews,
@@ -863,7 +863,7 @@ app.get('/api/site/overview',async(req,res)=>{
   sources:{
    ocm:{status:licenseData?'live':'unavailable',provider:licenseData?.provider||'New York State OCM / Open Data',source:licenseData?.source||null,fetchedAt:licenseData?.fetchedAt||null,records:licenseRows.length},
    news:{status:newsData?(newsData.stale?'stale':'live'):'unavailable',provider:newsData?.provider||'Public publisher RSS feeds',updatedAt:newsData?.updatedAt||null,feedCount:newsData?.feedCount??null,stale:Boolean(newsData?.stale)},
-   strains:{status:dbCounts.strains!==null?'database':staticCatalog.error?'unavailable':'static-fallback',provider:'Preroll strain catalog',records:counts.strainCatalog,backupRecords:counts.strainBackup},
+   strains:{status:dbCounts.strains>0?'database':staticCatalog.error?'unavailable':'static-fallback',provider:'Preroll strain catalog',records:counts.strainCatalog,backupRecords:counts.strainBackup},
    community:{status:pool?'database':'database_unavailable',provider:'Preroll PostgreSQL',posts:counts.forumPosts,reviews:counts.communityReviews},
    prices:{status:menuConfigured?'provider_configured':'not_configured',provider:APISH_API_KEY?'Dutchie via API.SH':CANNMENUS_API_TOKEN?'CannMenus':'No live menu provider configured',observations:counts.observedPriceRecords,note:menuConfigured?'Menu availability depends on provider coverage and successful responses.':'The public OCM license feed does not publish retail product prices; no substitute prices are generated.'}
   },
