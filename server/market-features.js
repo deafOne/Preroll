@@ -332,7 +332,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       }).filter(x => x.name && x.licenseNumber);
       res.setHeader('Access-Control-Allow-Origin','*');
       res.setHeader('Cache-Control','public,max-age=300');
-      res.json({source:data.source,updatedAt:data.fetchedAt,geocodeSource:'FindWeedNY open geocoded dataset (CC BY 4.0)',geocodeUpdatedAt:geoUpdatedAt,count:records.length,dispensaries:records.slice(0,500)});
+      res.json({source:data.source,updatedAt:data.fetchedAt,geocodeSource:'FindWeedNY open geocoded dataset (CC BY 4.0)',geocodeUpdatedAt:geoUpdatedAt,count:records.length,dispensaries:records.slice(0,2000)});
     } catch(e) { res.status(502).json({error:'OCM directory widget data unavailable.'}); }
   });
 
