@@ -49,7 +49,7 @@ app.use((req,res,next)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
  res.setHeader('X-Frame-Options','DENY');
- res.setHeader('Permissions-Policy','camera=(),microphone=(),geolocation=()');
+ res.setHeader('Permissions-Policy',"camera=(),microphone=(),geolocation=(self)");
  res.setHeader('Cross-Origin-Resource-Policy','same-site');
  res.setHeader('Cache-Control','no-store');
  if(req.secure||req.get('x-forwarded-proto')==='https')res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');
@@ -89,8 +89,12 @@ async function fetchText(url){
  return body;
 }
 async function fetchJson(url,options={}){
- const r=await fetch(url,{signal:AbortSignal.timeout(15000),...options,headers:{Accept:'application/json',...(options.headers||{})}});
- if(!r.ok)throw new Error('Upstream returned '+r.status);
+ const {timeoutMs=15000,...fetchOptions}=options;
+ const r=await fetch(url,{signal:AbortSignal.timeout(timeoutMs),...fetchOptions,headers:{Accept:'application/json',...(fetchOptions.headers||{})}});
+ if(!r.ok){
+  const detail=(await r.text()).slice(0,400).replace(/[\\r\\n]+/g,' ');
+  throw new Error('Upstream '+new URL(url).hostname+' returned HTTP '+r.status+(detail?' — '+detail:''));
+ }
  const length=Number(r.headers.get('content-length')||0);
  if(length>12*1024*1024)throw new Error('Upstream response exceeded the size limit');
  const body=await r.text();
@@ -631,7 +635,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
    const data=await cached(cacheKey,3*60*1000,async()=>{
     const headers={'x-api-key':APISH_API_KEY};
     const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'10',page:'1'});
-    const discovery=await fetchJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers});
+    const discovery=await fetchJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers,timeoutMs:120000});
     const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
     const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').filter(w=>w&&!['llc','incorporated','inc','corporation','corp','company','co'].includes(w)).join('');
     const normStreet=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').map(w=>({street:'st',avenue:'ave',drive:'dr',boulevard:'blvd',road:'rd'}[w]||w)).join('');
@@ -648,7 +652,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
     const menus=await Promise.all(verified.map(store=>cached('apish-menu:'+String(store.slug)+':'+query.toLowerCase(),5*60*1000,async()=>{
      const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec'});
      if(query)menuParams.set('q',query);
-     return fetchJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers});
+     return fetchJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers,timeoutMs:120000});
     })));
     const checkedAt=new Date().toISOString(),products=[];
     verified.forEach((store,index)=>{
@@ -732,7 +736,11 @@ app.get('/api/market/flower',async(req,res,next)=>{
    return {provider:'CannMenus menu data; active license matched against NY OCM',fetchedAt:checkedAt,retailerCount:verifiedRetailers.size,productCount:products.length,products:products.slice(0,200)};
   });
   res.setHeader('Cache-Control','private, max-age=180');res.json(data);
- }catch(error){console.error('Flower menu comparison failed:',error.message);res.status(502).json({error:'Live flower menu data is temporarily unavailable.'})}
+ }catch(error){
+  console.error('Flower menu comparison failed:',error.message);
+  const authFailure=/HTTP 401|HTTP 403/.test(error.message);
+  res.status(authFailure?503:502).json({code:authFailure?'MENU_PROVIDER_AUTH_FAILED':'MENU_PROVIDER_UNAVAILABLE',error:authFailure?'The live menu provider rejected the API key. Check that APISH_API_KEY is current and active in Render.':'Live flower menu data is temporarily unavailable.'});
+ }
 });
 app.post('/api/dispensaries/claims',rateLimitAuth,async(req,res,next)=>{
  if(!pool)return res.status(503).json({error:'Business listing storage is temporarily unavailable.'});
