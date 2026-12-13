@@ -257,7 +257,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const sub=req.body?.subscription;
       const endpoint=String(sub?.endpoint||'');
       let host='';try{host=new URL(endpoint).hostname.toLowerCase()}catch{}
-      const trustedPushHost=/(^|\\.)fcm\\.googleapis\\.com$|(^|\\.)push\\.services\\.mozilla\\.com$|(^|\\.)web\\.push\\.apple\\.com$|(^|\\.)notify\\.windows\\.com$/i.test(host);
+      const trustedPushHost=/(^|\.)fcm\.googleapis\.com$|(^|\.)push\.services\.mozilla\.com$|(^|\.)web\.push\.apple\.com$|(^|\.)notify\.windows\.com$/i.test(host);
       if(!/^https:\/\//i.test(endpoint)||!trustedPushHost||!sub?.keys?.p256dh||!sub?.keys?.auth)return res.status(400).json({error:'A valid browser push subscription from a supported push service is required.'});
       await pool.query("INSERT INTO market_push_subscriptions(user_id,endpoint,subscription) VALUES($1,$2,$3::jsonb) ON CONFLICT(endpoint) DO UPDATE SET user_id=EXCLUDED.user_id,subscription=EXCLUDED.subscription,updated_at=now()",[req.user.id,endpoint,JSON.stringify(sub)]);
       res.status(201).json({ok:true,delivery:'web push enabled'});
