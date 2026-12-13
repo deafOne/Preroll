@@ -188,7 +188,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
         ? await cached('verified-strain-catalog',6*60*60*1000,deps.fetchVerifiedStrainCatalog)
         : [];
       const matches=(records||[]).map(row=>{
-        const profile=row.profile||{};
+        const profile=row.profile||row;
         const terp=JSON.stringify(profile.terpenes||[]).toLowerCase();
         const effects=JSON.stringify(profile.effects||'').toLowerCase();
         const hits=requested.filter(t=>terp.includes(t));
@@ -196,7 +196,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
         const extras=profile.additionalFields||{};
         const labLinks=Object.entries(extras).filter(([k,v])=>/coa|certificate.of.analysis|lab.report/i.test(k)&&typeof v==='string'&&safeHttpUrl(v)).map(([label,url])=>({label,url:safeHttpUrl(url)}));
         return {strain_name:row.name,thc:profile.thc??null,cbd:profile.cbd??null,terpenes:profile.terpenes||[],effects:profile.effects||null,
-          source_url:safeHttpUrl(profile.sourceUrl||row.url),source:row.source||'StrainAPI',matchedTerpenes:hits,
+          source_url:safeHttpUrl(profile.sourceUrl||row.url),source:row.provider||row.source||'StrainAPI',matchedTerpenes:hits,
           matchScore:requested.length?hits.length/requested.length:0,effectMatch,labLinks};
       }).filter(r=>(requested.length?r.matchedTerpenes.length>0:true)&&r.effectMatch)
         .sort((a,b)=>b.matchScore-a.matchScore).slice(0,50);
