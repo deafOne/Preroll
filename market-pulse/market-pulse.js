@@ -117,9 +117,9 @@ $('reviewLookupForm').addEventListener('submit',async e=>{
 });
 $('reviewForm').addEventListener('submit',async e=>{
  e.preventDefault();status($('reviewStatus'),'Submitting community review…');
- const score=Number($('reviewOverall').value);
+ const score=Number($('reviewOverall').value),burn=Number($('reviewBurn').value),flavor=Number($('reviewFlavor').value),value=Number($('reviewValue').value);
  try{
-  const d=await api('/api/community/product-reviews',{method:'POST',body:JSON.stringify({licenseNumber:$('reviewLicense').value,productName:$('reviewProduct').value,strain:$('reviewStrain').value,text:$('reviewText').value,overall:score,burn:score,flavor:score,value:score})});
+  const d=await api('/api/community/product-reviews',{method:'POST',body:JSON.stringify({licenseNumber:$('reviewLicense').value,productName:$('reviewProduct').value,strain:$('reviewStrain').value,text:$('reviewText').value,overall:score,burn:burn,flavor:flavor,value:value})});
   status($('reviewStatus'),d.notice);e.target.reset();
  }catch(err){status($('reviewStatus'),err.message+' Sign in at the forum and retry.')}
 });
