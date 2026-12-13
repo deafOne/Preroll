@@ -67,6 +67,30 @@ $('alertSave').addEventListener('click',async()=>{
  try{const d=await api('/api/market/price-alerts',{method:'POST',body:JSON.stringify({productKey:key,productLabel:label,targetPrice:target})});status($('alertStatus'),'Saved alert for '+d.alert.product_label+' below $'+Number(d.alert.target_price).toFixed(2)+'. Delivery: in-app watchlist only.')}
  catch(err){status($('alertStatus'),err.message+' Sign in at the forum and retry.')}
 });
+function decodeVapidKey(value){
+ const padding='='.repeat((4-value.length%4)%4);
+ const base64=(value+padding).replace(/-/g,'+').replace(/_/g,'/');
+ const raw=atob(base64),out=new Uint8Array(raw.length);
+ for(let i=0;i<raw.length;i++)out[i]=raw.charCodeAt(i);
+ return out;
+}
+if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window)){
+ $('enablePush').disabled=true;$('enablePush').textContent='Browser push unavailable';
+}
+$('enablePush').addEventListener('click',async()=>{
+ status($('alertStatus'),'Requesting browser notification permission…');
+ try{
+  if(!('serviceWorker'in navigator)||!('PushManager'in window)||!('Notification'in window))throw Error('This browser does not support Web Push.');
+  const keyData=await api('/api/market/push/public-key');
+  const permission=await Notification.requestPermission();
+  if(permission!=='granted')throw Error('Browser notifications were not permitted.');
+  const registration=await navigator.serviceWorker.register('/service-worker.js',{scope:'/'});
+  let subscription=await registration.pushManager.getSubscription();
+  if(!subscription)subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:decodeVapidKey(keyData.publicKey)});
+  await api('/api/market/push/subscribe',{method:'POST',body:JSON.stringify({subscription})});
+  status($('alertStatus'),'Browser deal alerts enabled on this device. Keep your Preroll account signed in when saving price targets.');
+ }catch(err){status($('alertStatus'),err.message+' Sign in at the forum and retry.')}
+});
 $('loadAlerts').addEventListener('click',async()=>{
  status($('alertStatus'),'Loading your saved alerts…');
  try{
