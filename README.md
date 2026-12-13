@@ -129,6 +129,6 @@ The /market-pulse/ dashboard adds:
 - Product and retailer-linked community reviews. A verified-purchase badge is never assigned without a retailer/POS transaction integration.
 - Public embeddable OCM directory/map and observed-price ticker widgets at /widgets/.
 
-All additions use the existing PostgreSQL database and public OCM feed. Menu history still depends on a working, authorized menu provider. The menu-provider integrations are optional and may have usage limits or paid plans; no new paid provider or secret is required by these features.
+All additions use the existing PostgreSQL database and public OCM feed plus the free FindWeedNY geocoded open dataset. Browser push uses self-managed VAPID keys; no paid push vendor or email service is used. Menu history still depends on the existing authorized menu provider, and snapshots piggyback on its normal responses rather than adding provider calls; that provider may have its own usage limits or paid plan.
 
 The dispensary map overlays FindWeedNY's public geocoded dispensary dataset (CC BY 4.0) on OCM license records; the widget attributes FindWeedNY and OpenStreetMap. Opening-date counts are shown only when the published FindWeedNY dataset date is recent enough and the source includes opening dates.
