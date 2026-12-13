@@ -116,3 +116,19 @@ The production update schedule is split by data ownership so a failed source can
 - **Availability monitoring:** every six hours, GitHub Actions verifies the source files for the homepage and major section routes, probes the public homepage, and checks API/database health, news, OCM records, strain catalog, forum, and reviews. If the custom-domain edge returns 403/429 to a GitHub-hosted probe, that is reported as an unverified warning rather than misclassified as a broken application. Actual 404/5xx responses, missing route files, invalid data, and database failures fail the audit; checks never overwrite good data.
 
 Run the workflow manually from **Actions → Preroll.org automatic updates and live-data checks → Run workflow**. The workflow uses the repository's built-in GitHub token and requires no third-party API keys.
+
+
+## NY Market Pulse and trust tools
+
+The /market-pulse/ dashboard adds:
+- OCM license lookup for adult-use retail records, including operational status where the source publishes it. A search miss is reported as “not found in the current dataset,” never as proof of illegal operation.
+- Daily OCM snapshots through .github/workflows/ny-market-pulse.yml. Historical counts begin after the workflow has collected daily records; license issuance is not treated as a confirmed store opening.
+- Terpene-first strain matching against the connected verified strain source. Source-provided lab links are shown only when actually present. Each matched strain also links to a public New York batch-COA search at CheckWeedNY; users must confirm the exact product and lot and open the original lab report. The current strain API does not provide a guaranteed direct lot-level COA.
+- Price observations recorded from successful /api/market/flower responses. Product weights are normalized to grams only when the source package label can be parsed. No sample prices are inserted.
+- Account-linked target-price watchlists with in-app deal events and optional browser Web Push notifications when a later observed menu price meets the target. Email delivery is not configured.
+- Product and retailer-linked community reviews. A verified-purchase badge is never assigned without a retailer/POS transaction integration.
+- Public embeddable OCM directory/map and observed-price ticker widgets at /widgets/.
+
+All additions use the existing PostgreSQL database and public OCM feed plus the free FindWeedNY geocoded open dataset. Browser push uses self-managed VAPID keys; no paid push vendor or email service is used. Menu history still depends on the existing authorized menu provider, and snapshots piggyback on its normal responses rather than adding provider calls; that provider may have its own usage limits or paid plan.
+
+The dispensary map overlays FindWeedNY's public geocoded dispensary dataset (CC BY 4.0) on OCM license records; the widget attributes FindWeedNY and OpenStreetMap. Opening-date counts are shown only when the published FindWeedNY dataset date is recent enough and the source includes opening dates.

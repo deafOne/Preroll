@@ -5,6 +5,7 @@ const crypto=require('crypto');
 const {Pool}=require('pg');
 const cookieParser=require('cookie-parser');
 const {spawn}=require('child_process');
+const registerMarketFeatures=require('./market-features');
 
 // Per-process abuse controls. Use a shared edge limiter when running multiple instances.
 const requestHits=new Map();
@@ -162,7 +163,7 @@ async function getNyLicenses(){
  const pick=(row,names)=>names.map(k=>row[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const statusKey=row=>String(pick(row,['license_status','status','current_status'])).toLowerCase();
  const typeKey=row=>String(pick(row,['license_type','license_category','type'])).toLowerCase();
- const active=rows.filter(row=>/active|operational|issued/.test(statusKey(row)));
+ const active=rows.filter(row=>isActiveRetailLicense(row));
  const adultUseRetail=rows.filter(row=>/adult.?use retail|retail dispensary|au retail/.test(typeKey(row)));
  return {provider:'New York State Open Data / OCM',source:'https://data.ny.gov/Economic-Development/Current-OCM-Licenses/jskf-tt3q/about_data',fetchedAt:new Date().toISOString(),count:rows.length,activeCount:active.length,adultUseRetailCount:adultUseRetail.length,licenses:rows};
 }
@@ -588,23 +589,30 @@ function isActiveRetailLicense(row){
  const pick=(keys)=>keys.map(k=>row?.[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const type=String(pick(['license_type','license_category','type'])).toLowerCase();
  const status=String(pick(['license_status','status','current_status'])).toLowerCase();
- return /adult.?use.*retail|retail.*dispensary|au retail/.test(type) && /active|operational|issued/.test(status);
+ const operational=String(pick(['operational_status','operating_status'])).toLowerCase();
+ if(!/adult.?use.*(retail|dispensary)|retail.*dispensary|au retail/.test(type) && !(/adult.?use.*microbusiness/.test(type) && /retail/.test(String(pick(['business_purpose','businessPurpose'])||'')+' '+JSON.stringify(pick(['activities','business_activities'])||''))))return false;
+ if(/non.?operational|not operational|inactive|closed|suspend|revok|cancel|surrender|expired|denied|terminated/.test(operational+' '+status))return false;
+ if(/operational/.test(operational))return true;
+ return /active|operational|issued/.test(status);
 }
 function publicDispensaryRecord(row){
  const pick=(keys)=>keys.map(k=>row?.[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const name=String(pick(['entity_name','business_name','dba','licensee_name'])).trim();
  const licenseNumber=String(pick(['license_number','license_no','license_id'])).trim();
- const address=String(pick(['address','location_address','street_address','address_1'])).trim();
- const city=String(pick(['city','location_city'])).trim();
+ const address=String(pick(['address','location_address','street_address','address_1','address_line_1'])).trim()+(String(pick(['address_line_2'])).trim()?' '+String(pick(['address_line_2'])).trim():'');
+ const city=String(pick(['city','location_city','address_city'])).trim();
  const county=String(pick(['county','location_county'])).trim();
- const state=String(pick(['state','location_state'])).trim()||'NY';
- const zip=String(pick(['zip','zip_code','postal_code','location_zip'])).trim();
+ const state=String(pick(['state','location_state','address_state'])).trim()||'NY';
+ const zip=String(pick(['zip','zip_code','postal_code','location_zip','address_zip'])).trim();
  const phone=String(pick(['phone','phone_number','business_phone'])).trim();
  const email=String(pick(['email','contact_email','business_email'])).trim();
  const website=safeHttpUrl(pick(['website','website_url','business_website']));
  return {name,licenseNumber,address,city,county,state,zip,phone,email,website,
   licenseType:String(pick(['license_type','license_category','type'])).trim(),
-  status:String(pick(['license_status','status','current_status'])).trim()};
+  status:String(pick(['license_status','status','current_status'])).trim(),
+  operationalStatus:String(pick(['operational_status','operating_status'])).trim(),
+  latitude:Number(pick(['latitude','lat'])||row.geocoded_column?.latitude||row.location?.latitude)||null,
+  longitude:Number(pick(['longitude','lng','lon'])||row.geocoded_column?.longitude||row.location?.longitude)||null};
 }
 app.get('/api/dispensaries',async(req,res)=>{
  try{
@@ -876,6 +884,7 @@ app.use((err,req,res,next)=>{
  res.status(status).json({error:status===413?'Request body is too large.':status===400?'Invalid request body.':'Server error'});
 });
 init().then(async()=>{
+ if(pool)await registerMarketFeatures(app,{pool,auth,rateLimitWrites,cached,getNyLicenses,isActiveRetailLicense,publicDispensaryRecord,safeHttpUrl,fetchVerifiedStrainCatalog});
  const server=app.listen(PORT,()=>console.log('Preroll.org API listening on '+PORT));
   server.requestTimeout=30000;
   server.headersTimeout=15000;
