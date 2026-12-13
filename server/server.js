@@ -599,11 +599,11 @@ function publicDispensaryRecord(row){
  const pick=(keys)=>keys.map(k=>row?.[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const name=String(pick(['entity_name','business_name','dba','licensee_name'])).trim();
  const licenseNumber=String(pick(['license_number','license_no','license_id'])).trim();
- const address=String(pick(['address','location_address','street_address','address_1'])).trim();
- const city=String(pick(['city','location_city'])).trim();
+ const address=String(pick(['address','location_address','street_address','address_1','address_line_1'])).trim()+(String(pick(['address_line_2'])).trim()?' '+String(pick(['address_line_2'])).trim():'');
+ const city=String(pick(['city','location_city','address_city'])).trim();
  const county=String(pick(['county','location_county'])).trim();
- const state=String(pick(['state','location_state'])).trim()||'NY';
- const zip=String(pick(['zip','zip_code','postal_code','location_zip'])).trim();
+ const state=String(pick(['state','location_state','address_state'])).trim()||'NY';
+ const zip=String(pick(['zip','zip_code','postal_code','location_zip','address_zip'])).trim();
  const phone=String(pick(['phone','phone_number','business_phone'])).trim();
  const email=String(pick(['email','contact_email','business_email'])).trim();
  const website=safeHttpUrl(pick(['website','website_url','business_website']));
