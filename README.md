@@ -130,3 +130,5 @@ The /market-pulse/ dashboard adds:
 - Public embeddable OCM directory/map and observed-price ticker widgets at /widgets/.
 
 All additions use the existing PostgreSQL database and public OCM feed. Menu history still depends on a working, authorized menu provider. The menu-provider integrations are optional and may have usage limits or paid plans; no new paid provider or secret is required by these features.
+
+The dispensary map overlays FindWeedNY's public geocoded dispensary dataset (CC BY 4.0) on OCM license records; the widget attributes FindWeedNY and OpenStreetMap. Opening-date counts are shown only when the published FindWeedNY dataset date is recent enough and the source includes opening dates.
