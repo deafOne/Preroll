@@ -82,7 +82,7 @@
     img.addEventListener('error',()=>{wrap.innerHTML='<div class="strain-photo-fallback">Image unavailable.<br><a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">Open strain image search ↗</a></div>'},{once:true});
   }
   function guideMarkup(guide){
-    const title=plain(guide.title).replace(/^Image Not Found\\s*/i,'')||'Cannabis education guide';
+    const title=plain(guide.title).replace(/^Image Not Found\s*/i,'')||'Cannabis education guide';
     const category=plain(guide.category||'Cannabis education');
     const artwork=topicIllustration(title,category,guide.guideId||title+'|'+category);
     const accessible=artwork.replace('<svg xmlns=','<svg role="img" aria-label="'+esc(title)+' — '+esc(category)+' educational illustration" class="guide-stock-image" xmlns=');
