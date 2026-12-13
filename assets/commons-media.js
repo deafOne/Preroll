@@ -46,8 +46,8 @@
     for(const ch of String(value||'')){h^=ch.charCodeAt(0);h=Math.imul(h,16777619);}
     return h>>>0;
   }
-  function topicIllustration(title,category){
-    const seed=hash(title+'|'+category),hue=105+(seed%95),hue2=(hue+48+(seed%35))%360;
+  function topicIllustration(title,category,uniqueKey){
+    const seed=hash(uniqueKey||title+'|'+category),hue=105+(seed%95),hue2=(hue+48+(seed%35))%360;
     const angle=seed%360,scale=.72+((seed>>>8)%45)/100;
     const safeTitle=esc(title).slice(0,72),safeCategory=esc(category||'Cannabis education').slice(0,34);
     const words=(plain(title).toLowerCase()+' '+plain(category).toLowerCase());
@@ -85,7 +85,7 @@
     const title=plain(guide.title).replace(/^Image Not Found\s*/i,'')||'Cannabis education guide';
     const category=plain(guide.category||'Cannabis education');
     const query=(title+' cannabis '+category).trim();
-    const fallback=topicIllustration(title,category);
+    const fallback=topicIllustration(title,category,guide.guideId||title+'|'+category);
     return '<div class="guide-image-slot" data-commons-guide data-title="'+esc(title)+'" data-category="'+esc(category)+'"><img class="guide-stock-image guide-fallback-image" src="'+fallback+'" alt="'+esc(title)+' — original topic illustration" loading="lazy" decoding="async"><p class="commons-attribution">Original Preroll topic illustration</p></div>';
   }
   function imageLoads(url){
