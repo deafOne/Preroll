@@ -877,7 +877,7 @@ app.use((err,req,res,next)=>{
  res.status(status).json({error:status===413?'Request body is too large.':status===400?'Invalid request body.':'Server error'});
 });
 init().then(async()=>{
- if(pool)await registerMarketFeatures(app,{pool,auth,rateLimitWrites,cached,getNyLicenses,isActiveRetailLicense,publicDispensaryRecord,safeHttpUrl});
+ if(pool)await registerMarketFeatures(app,{pool,auth,rateLimitWrites,cached,getNyLicenses,isActiveRetailLicense,publicDispensaryRecord,safeHttpUrl,fetchVerifiedStrainCatalog});
  const server=app.listen(PORT,()=>console.log('Preroll.org API listening on '+PORT));
   server.requestTimeout=30000;
   server.headersTimeout=15000;
