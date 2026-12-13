@@ -60,6 +60,9 @@ $('historyLoad').addEventListener('click',async()=>{
  try{
   const d=await api('/api/market/prices/history?key='+encodeURIComponent(key)),rows=d.history||[];
   status($('historyStatus'),rows.length+' observed price record(s).');
+  const svg=$('historyChart');svg.innerHTML='';
+  const chartRows=rows.filter(x=>x.price_per_gram!==null&&x.price_per_gram!==undefined&&Number.isFinite(Number(x.price_per_gram)));
+  if(chartRows.length>=2){const values=chartRows.map(x=>Number(x.price_per_gram)),min=Math.min(...values),max=Math.max(...values),range=Math.max(0.0001,max-min);const points=values.map((v,i)=>(30+i*540/(values.length-1))+','+(130-(v-min)/range*100)).join(' ');const line=document.createElementNS('http://www.w3.org/2000/svg','polyline');line.setAttribute('points',points);svg.appendChild(line);values.forEach((v,i)=>{const c=document.createElementNS('http://www.w3.org/2000/svg','circle');c.setAttribute('cx',30+i*540/(values.length-1));c.setAttribute('cy',130-(v-min)/range*100);c.setAttribute('r',3.5);svg.appendChild(c)})}else{const label=document.createElementNS('http://www.w3.org/2000/svg','text');label.setAttribute('x','300');label.setAttribute('y','85');label.setAttribute('fill','#aeb9b0');label.setAttribute('text-anchor','middle');label.textContent='Not enough weight-normalized observations to chart';svg.appendChild(label)}
   $('historyResults').innerHTML=rows.length?'<table class="mp-table"><thead><tr><th>Observed</th><th>Retailer</th><th>Price</th><th>$/g</th></tr></thead><tbody>'+rows.map(x=>'<tr><td>'+esc(new Date(x.observed_at).toLocaleDateString())+'</td><td>'+esc(x.retailer_name)+'</td><td>$'+Number(x.price).toFixed(2)+'</td><td>'+(x.price_per_gram?'$'+Number(x.price_per_gram).toFixed(2):'—')+'</td></tr>').join('')+'</tbody></table>':'<p class="mp-status">No observations yet. History begins when real live menu listings are fetched.</p>';
  }catch(err){status($('historyStatus'),err.message)}
 });
