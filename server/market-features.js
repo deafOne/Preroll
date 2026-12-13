@@ -369,7 +369,6 @@ module.exports = async function registerMarketFeatures(app, deps) {
 
   console.log('Preroll NY Market Pulse, license checker, price-history and community endpoints registered.');
 };
-+price.toFixed(2)+' at '+p.retailerName,url:'https://preroll.org/market-pulse/?productKey='+key+'&label='+encodeURIComponent(alert.product_label)})).catch(async err=>{if(err.statusCode===404||err.statusCode===410)await pool.query('DELETE FROM market_push_subscriptions WHERE id=$1',[sub.id]).catch(()=>{});else console.error('Price alert push failed:',err.message)})}}
         }
       }
     }
