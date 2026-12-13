@@ -125,8 +125,9 @@ document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',a
 }));
 $('menuBtn')?.addEventListener('click',()=>$('nav')?.classList.toggle('open'));
 document.querySelector('.nav-dropdown-toggle')?.addEventListener('click',e=>{e.currentTarget.parentElement.classList.toggle('open');e.currentTarget.setAttribute('aria-expanded',e.currentTarget.parentElement.classList.contains('open'))});
-const params=new URLSearchParams(location.search),productKey=params.get('productKey')||'',productLabel=params.get('label')||'';
+const params=new URLSearchParams(location.search),productKey=params.get('productKey')||'',productLabel=params.get('label')||'',licenseQuery=params.get('license')||'';
 if(productKey){$('historyKey').value=productKey;$('alertKey').value=productKey;$('alertLabel').value=productLabel;setTimeout(()=>$('historyLoad').click(),0)}
+if(licenseQuery){$('licenseQuery').value=licenseQuery;setTimeout(()=>$('licenseForm').requestSubmit(),0)}
 $('year').textContent=new Date().getFullYear();
 loadPulse();
 })();
