@@ -1,0 +1,18 @@
+name: NY Market Pulse daily snapshot
+on:
+  schedule:
+    - cron: "15 9 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request current OCM snapshot
+        run: |
+          curl --fail --silent --show-error --max-time 45 \
+            "https://preroll-v2wf.onrender.com/api/market-pulse" \
+            -H "Accept: application/json" \
+            -o market-pulse.json
+          node -e "const d=require('./market-pulse.json'); if(!d.sourceFetchedAt || !Number.isFinite(d.activeRetail)) process.exit(1); console.log('OCM snapshot recorded:', d.activeRetail, 'active adult-use retail licenses')"
