@@ -42,6 +42,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       UNIQUE(user_id, product_key)
     )
   `);
+  await pool.query(`CREATE TABLE IF NOT EXISTS market_price_alert_events(id BIGSERIAL PRIMARY KEY,alert_id BIGINT NOT NULL REFERENCES market_price_alerts(id) ON DELETE CASCADE,price NUMERIC(10,2) NOT NULL,retailer_name VARCHAR(180),observed_at TIMESTAMPTZ NOT NULL DEFAULT now(),seen_at TIMESTAMPTZ)`);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS market_pulse_snapshots (
       snapshot_day DATE PRIMARY KEY,
@@ -76,8 +77,8 @@ module.exports = async function registerMarketFeatures(app, deps) {
   const isRetail = row => /adult.?use.*retail|retail.*dispensary|au retail/i.test(licenseType(row));
   const classify = row => {
     const s = licenseStatus(row).toLowerCase();
+    if (/inactive|suspend|revok|cancel|surrender|expired|denied|terminated/.test(s)) return 'inactive';
     if (/active|operational|issued/.test(s)) return 'active';
-    if (/suspend|revok|cancel|surrender|expired|denied|inactive|terminated/.test(s)) return 'inactive';
     if (/pending|provisional|application|conditional/.test(s)) return 'pending';
     return 'status_unconfirmed';
   };
@@ -106,6 +107,11 @@ module.exports = async function registerMarketFeatures(app, deps) {
         String(p.licenseNumber||'').slice(0,100),String(p.address||'').slice(0,180),String(p.city||'').slice(0,100),
         String(p.weight||'').slice(0,40),weightGrams,price,weightGrams?Number((price/weightGrams).toFixed(4)):null,
         safeHttpUrl(p.productUrl)||null,String(p.menuProvider||'').slice(0,40),p.checkedAt||null]);
+      const alerts=await pool.query('SELECT id FROM market_price_alerts WHERE product_key=$1 AND active=true AND target_price >= $2',[key,price]);
+      for(const alert of alerts.rows){
+        const recent=await pool.query("SELECT 1 FROM market_price_alert_events WHERE alert_id=$1 AND observed_at > now()-interval '24 hours' LIMIT 1",[alert.id]);
+        if(!recent.rowCount)await pool.query('INSERT INTO market_price_alert_events(alert_id,price,retailer_name,observed_at) VALUES($1,$2,$3,COALESCE($4::timestamptz,now()))',[alert.id,price,String(p.retailerName).slice(0,180),p.checkedAt||null]);
+      }
     }
   }
 
@@ -212,7 +218,8 @@ module.exports = async function registerMarketFeatures(app, deps) {
   app.get('/api/market/price-alerts', auth, async (req,res) => {
     try {
       const q = await pool.query('SELECT id,product_key,product_label,target_price,active,created_at,last_notified_at FROM market_price_alerts WHERE user_id=$1 ORDER BY created_at DESC',[req.user.id]);
-      res.json({alerts:q.rows,delivery:'in-app watchlist only; email and web-push delivery are not configured'});
+      const events=await pool.query('SELECT e.id,e.alert_id,e.price,e.retailer_name,e.observed_at,e.seen_at,a.product_label FROM market_price_alert_events e JOIN market_price_alerts a ON a.id=e.alert_id WHERE a.user_id=$1 ORDER BY e.observed_at DESC LIMIT 50',[req.user.id]);
+      res.json({alerts:q.rows,events:events.rows,delivery:'in-app watchlist only; email and web-push delivery are not configured'});
     } catch(e) { res.status(500).json({error:'Price alerts could not be loaded.'}); }
   });
   app.post('/api/market/price-alerts', rateLimitWrites, auth, async (req,res) => {
