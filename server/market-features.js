@@ -114,8 +114,9 @@ module.exports = async function registerMarketFeatures(app, deps) {
     if (this.req && this.req.method === 'GET' && this.req.path === '/api/market/flower' &&
         body && Array.isArray(body.products) && body.products.length) {
       const response = this;
-      savePrices(body.products).then(() => originalJson.call(response, body))
-        .catch(err => { console.error('Price-history snapshot write failed:', err.message); originalJson.call(response, body); });
+      const enriched = {...body, products: body.products.map(p => { const g=grams(p.weight); const k=hash([norm(p.productName),norm(p.brand),String(g||p.weight||''),norm(p.retailerName),norm(p.licenseNumber)].join('|')); return {...p,productKey:k,pricePerGram:g?Number((Number(p.price)/g).toFixed(4)):null}; })};
+      savePrices(enriched.products).then(() => originalJson.call(response, enriched))
+        .catch(err => { console.error('Price-history snapshot write failed:', err.message); originalJson.call(response, enriched); });
       return this;
     }
     return originalJson.call(this, body);
@@ -167,6 +168,23 @@ module.exports = async function registerMarketFeatures(app, deps) {
       res.setHeader('Cache-Control','no-store');
       res.json({...payload,history:history.rows.reverse()});
     } catch(e) { console.error('Market Pulse failed:',e.message);res.status(502).json({error:'Current OCM market data is unavailable.'}); }
+  });
+
+  app.get('/api/strain-match', async (req,res) => {
+    try {
+      const requested=String(req.query.terpenes||'').split(',').map(x=>norm(x)).filter(Boolean).slice(0,8);
+      const effect=norm(req.query.effect||'');
+      if(!requested.length&&!effect)return res.status(400).json({error:'Choose at least one terpene or reported effect.'});
+      const rows=await pool.query('SELECT strain_name,thc,terpenes,cbd,source_url,source,fetched_at FROM strain_profiles ORDER BY strain_name LIMIT 10000');
+      const matches=rows.rows.map(r=>{
+        const terp=JSON.stringify(r.terpenes||[]).toLowerCase();
+        const hits=requested.filter(t=>terp.includes(t));
+        return {...r,matchedTerpenes:hits,matchScore:requested.length?hits.length/requested.length:0};
+      }).filter(r=>(requested.length?r.matchedTerpenes.length>0:true)&&(!effect||JSON.stringify(r).toLowerCase().includes(effect)))
+        .sort((a,b)=>b.matchScore-a.matchScore).slice(0,50);
+      res.json({matches,requestedTerpenes:requested,reportedEffectFilter:effect||null,
+        note:'Matches use stored strain-level source profiles. Effects are reported descriptions, not guaranteed outcomes. No lot-level COA is attached unless a source explicitly supplies one.'});
+    } catch(e) { res.status(500).json({error:'Strain matching data is unavailable.'}); }
   });
 
   app.get('/api/market/prices/history', async (req,res) => {
