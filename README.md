@@ -123,9 +123,9 @@ Run the workflow manually from **Actions → Preroll.org automatic updates and l
 The /market-pulse/ dashboard adds:
 - OCM license lookup for adult-use retail records, including operational status where the source publishes it. A search miss is reported as “not found in the current dataset,” never as proof of illegal operation.
 - Daily OCM snapshots through .github/workflows/ny-market-pulse.yml. Historical counts begin after the workflow has collected daily records; license issuance is not treated as a confirmed store opening.
-- Terpene-first strain matching against the connected verified strain source. Source-provided lab links are shown only when actually present. The current source integration does not provide complete lot-level COAs.
+- Terpene-first strain matching against the connected verified strain source. Source-provided lab links are shown only when actually present. Each matched strain also links to a public New York batch-COA search at CheckWeedNY; users must confirm the exact product and lot and open the original lab report. The current strain API does not provide a guaranteed direct lot-level COA.
 - Price observations recorded from successful /api/market/flower responses. Product weights are normalized to grams only when the source package label can be parsed. No sample prices are inserted.
-- Account-linked target-price watchlists with in-app deal events when a later observed menu price meets the target. Email and browser-push delivery are not configured.
+- Account-linked target-price watchlists with in-app deal events and optional browser Web Push notifications when a later observed menu price meets the target. Email delivery is not configured.
 - Product and retailer-linked community reviews. A verified-purchase badge is never assigned without a retailer/POS transaction integration.
 - Public embeddable OCM directory/map and observed-price ticker widgets at /widgets/.
 
