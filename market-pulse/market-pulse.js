@@ -47,7 +47,8 @@ $('matchForm').addEventListener('submit',async e=>{
   $('matchResults').innerHTML=rows.map(x=>{
    const source=x.source_url?'<a class="text-link" href="'+esc(x.source_url)+'" target="_blank" rel="noopener noreferrer">Open source profile ↗</a>':'<span class="mp-chip">No source URL</span>';
    const labs=x.labLinks&&x.labLinks.length?'<p>Source lab links: '+x.labLinks.map(l=>'<a class="text-link" href="'+esc(l.url)+'" target="_blank" rel="noopener noreferrer">'+esc(l.label)+' ↗</a>').join(' · ')+'</p>':'<p class="mp-warn">No source-supplied COA / lot lab link found.</p>';
-   return '<article class="mp-card"><span class="mp-chip">'+esc(x.source||'Source profile')+'</span><h3>'+esc(x.strain_name)+'</h3><p>Terpenes: '+esc(JSON.stringify(x.terpenes||[]))+'<br>Reported effects: '+esc(JSON.stringify(x.effects??'Not reported'))+'<br>THC: '+esc(JSON.stringify(x.thc??'Not reported'))+'<br>CBD: '+esc(JSON.stringify(x.cbd??'Not reported'))+'</p>'+source+labs+'</article>';
+   const coa=x.coaSearchUrl?'<p><a class="text-link" href="'+esc(x.coaSearchUrl)+'" target="_blank" rel="noopener noreferrer">Search NY batch COAs for this strain ↗</a></p>':'';
+   return '<article class="mp-card"><span class="mp-chip">'+esc(x.source||'Source profile')+'</span><h3>'+esc(x.strain_name)+'</h3><p>Terpenes: '+esc(JSON.stringify(x.terpenes||[]))+'<br>Reported effects: '+esc(JSON.stringify(x.effects??'Not reported'))+'<br>THC: '+esc(JSON.stringify(x.thc??'Not reported'))+'<br>CBD: '+esc(JSON.stringify(x.cbd??'Not reported'))+'</p>'+source+labs+coa+'</article>';
   }).join('')||'<p class="mp-status">No stored profiles matched. Missing data is not treated as a negative result.</p>';
  }catch(err){status($('matchStatus'),err.message)}
 });
