@@ -163,7 +163,7 @@ async function getNyLicenses(){
  const pick=(row,names)=>names.map(k=>row[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const statusKey=row=>String(pick(row,['license_status','status','current_status'])).toLowerCase();
  const typeKey=row=>String(pick(row,['license_type','license_category','type'])).toLowerCase();
- const active=rows.filter(row=>/active|operational|issued/.test(statusKey(row)));
+ const active=rows.filter(row=>isActiveRetailLicense(row));
  const adultUseRetail=rows.filter(row=>/adult.?use retail|retail dispensary|au retail/.test(typeKey(row)));
  return {provider:'New York State Open Data / OCM',source:'https://data.ny.gov/Economic-Development/Current-OCM-Licenses/jskf-tt3q/about_data',fetchedAt:new Date().toISOString(),count:rows.length,activeCount:active.length,adultUseRetailCount:adultUseRetail.length,licenses:rows};
 }
@@ -589,8 +589,10 @@ function isActiveRetailLicense(row){
  const pick=(keys)=>keys.map(k=>row?.[k]).find(v=>v!==undefined&&v!==null&&String(v).trim()!=='')||'';
  const type=String(pick(['license_type','license_category','type'])).toLowerCase();
  const status=String(pick(['license_status','status','current_status'])).toLowerCase();
+ const operational=String(pick(['operational_status','operating_status'])).toLowerCase();
  if(!/adult.?use.*retail|retail.*dispensary|au retail/.test(type))return false;
- if(/inactive|suspend|revok|cancel|surrender|expired|denied|terminated/.test(status))return false;
+ if(/non.?operational|not operational|inactive|closed|suspend|revok|cancel|surrender|expired|denied|terminated/.test(operational+' '+status))return false;
+ if(/operational/.test(operational))return true;
  return /active|operational|issued/.test(status);
 }
 function publicDispensaryRecord(row){
@@ -607,7 +609,10 @@ function publicDispensaryRecord(row){
  const website=safeHttpUrl(pick(['website','website_url','business_website']));
  return {name,licenseNumber,address,city,county,state,zip,phone,email,website,
   licenseType:String(pick(['license_type','license_category','type'])).trim(),
-  status:String(pick(['license_status','status','current_status'])).trim()};
+  status:String(pick(['license_status','status','current_status'])).trim(),
+  operationalStatus:String(pick(['operational_status','operating_status'])).trim(),
+  latitude:Number(pick(['latitude','lat'])||row.geocoded_column?.latitude||row.location?.latitude)||null,
+  longitude:Number(pick(['longitude','lng','lon'])||row.geocoded_column?.longitude||row.location?.longitude)||null};
 }
 app.get('/api/dispensaries',async(req,res)=>{
  try{
