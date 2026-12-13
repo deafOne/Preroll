@@ -193,7 +193,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       }).filter(Boolean);
       const new7=dated.filter(t => t>=Date.now()-7*86400000).length;
       const payload={source:data.source,sourceFetchedAt:data.fetchedAt,totalRetailLicenses:retail.length,activeRetail:active.length,
-        otherStatus:retail.length-active.length,licensedNotOperational:licensedNotOperational.length,newLicenses7d:new7,previousSnapshot:previous.rows[0] || null,
+        otherStatus:retail.length-active.length-licensedNotOperational.length,licensedNotOperational:licensedNotOperational.length,newLicenses7d:new7,previousSnapshot:previous.rows[0] || null,
         methodology:'Counts use the current OCM/Open Data retail-license feed. New-license count uses published issue/creation dates when present; it is not a confirmed opening count.'};
       await pool.query("INSERT INTO market_pulse_snapshots(snapshot_day,total_licenses,active_retail,pending_or_other_retail,new_licenses_7d,source_fetched_at,payload) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT(snapshot_day) DO UPDATE SET total_licenses=EXCLUDED.total_licenses,active_retail=EXCLUDED.active_retail,pending_or_other_retail=EXCLUDED.pending_or_other_retail,new_licenses_7d=EXCLUDED.new_licenses_7d,source_fetched_at=EXCLUDED.source_fetched_at,payload=EXCLUDED.payload",
         [today,retail.length,active.length,retail.length-active.length,new7,data.fetchedAt,JSON.stringify(payload)]);
