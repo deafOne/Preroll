@@ -101,7 +101,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
     for (const p of rows) {
       const price = Number(p.price), weightGrams = grams(p.weight);
       if (!p.productName || !p.retailerName || !Number.isFinite(price) || price <= 0) continue;
-      const key = hash([norm(p.productName),norm(p.brand),String(weightGrams || p.weight || ''),norm(p.retailerName),norm(p.licenseNumber)].join('|'));
+      const key = hash([norm(p.productName),norm(p.brand),String(weightGrams || p.weight || '')].join('|'));
       const checked = p.checkedAt && Number.isFinite(Date.parse(p.checkedAt)) ? new Date(p.checkedAt).toISOString() : null;
       normalized.push({
         product_key:key,product_name:String(p.productName).slice(0,180),brand:String(p.brand || '').slice(0,120),
@@ -151,7 +151,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const response = this;
       const enriched = {...body,products:body.products.map(p => {
         const g=grams(p.weight);
-        const k=hash([norm(p.productName),norm(p.brand),String(g || p.weight || ''),norm(p.retailerName),norm(p.licenseNumber)].join('|'));
+        const k=hash([norm(p.productName),norm(p.brand),String(g || p.weight || '')].join('|'));
         return {...p,productKey:k,pricePerGram:g ? Number((Number(p.price)/g).toFixed(4)) : null};
       })};
       savePrices(enriched.products).then(() => originalJson.call(response,enriched))
