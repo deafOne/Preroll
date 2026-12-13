@@ -25,7 +25,7 @@ async function loadPulse(){
   const d=await api('/api/market-pulse');
   $('pulseTotal').textContent=Number(d.totalRetailLicenses).toLocaleString();
   $('pulseActive').textContent=Number(d.activeRetail).toLocaleString();
-  $('pulseOther').textContent=Number(d.otherStatus).toLocaleString();
+  $('pulseOther').textContent=Number(d.otherStatus).toLocaleString();$('pulseNotOperational').textContent=Number(d.licensedNotOperational||0).toLocaleString();
   status($('pulseStatus'),'OCM feed checked '+new Date(d.sourceFetchedAt).toLocaleString()+' · '+d.newLicenses7d+' published issue/creation dates within 7 days.');
   const h=d.history||[];
   $('pulseChart').innerHTML=h.length?h.map(x=>{
