@@ -62,6 +62,7 @@ panel.querySelector('.clear').addEventListener('click',function(){history=[];las
 document.addEventListener('keydown',function(e){if(e.key==='Escape')toggle(false)});
 document.addEventListener('click',function(e){var a=e.target.closest('a,button');if(!a||a.id==='pr-terpenstein-launcher'||panel.contains(a))return;lastClick=clean(a.getAttribute('aria-label')||a.textContent||a.title,80);updateContext()});
 document.addEventListener('visibilitychange',function(){if(!document.hidden)updateContext()});
+window.PrerollTerpenstein={open:function(){toggle(true)},ask:function(q){toggle(true);ask(q)},clear:function(){history=[];lastTopic='';persist();box.innerHTML='';add('doc','Conversation cleared. Your saved research collection has not been changed.')},context:context};
 document.body.append(launch,panel);updateContext();
 if(history.length){var last=history[history.length-1];add('doc','Welcome back. Your recent topic was “'+last.q+'”. Your recent conversation context is saved in this browser.')}else add('doc','Welcome. I’m Dr. Terpenstein. Tell me what you are researching and I’ll help you find the relevant Preroll data.');
 })();
