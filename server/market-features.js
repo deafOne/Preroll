@@ -104,24 +104,44 @@ module.exports = async function registerMarketFeatures(app, deps) {
 
   async function savePrices(products) {
     const rows = (Array.isArray(products) ? products : []).slice(0, 250);
+    const normalized = [];
     for (const p of rows) {
-      const price = Number(p.price), weightGrams = grams(p.weight);
-      if (!p.productName || !p.retailerName || !Number.isFinite(price) || price <= 0) continue;
-      const key = hash([norm(p.productName),norm(p.brand),String(weightGrams || p.weight || ''),norm(p.retailerName),norm(p.licenseNumber)].join('|'));
-      await pool.query(`
-        INSERT INTO market_price_observations
-          (product_key,product_name,brand,retailer_name,license_number,address,city,weight,weight_grams,price,price_per_gram,product_url,provider,observed_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14::timestamptz,now()))
-      `, [key,String(p.productName).slice(0,180),String(p.brand||'').slice(0,120),String(p.retailerName).slice(0,180),
-        String(p.licenseNumber||'').slice(0,100),String(p.address||'').slice(0,180),String(p.city||'').slice(0,100),
-        String(p.weight||'').slice(0,40),weightGrams,price,weightGrams?Number((price/weightGrams).toFixed(4)):null,
-        safeHttpUrl(p.productUrl)||null,String(p.menuProvider||'').slice(0,40),p.checkedAt||null]);
-      const alerts=await pool.query('SELECT id,user_id,product_label FROM market_price_alerts WHERE product_key=$1 AND active=true AND target_price >= $2',[key,price]);
-      for(const alert of alerts.rows){
-        const recent=await pool.query("SELECT 1 FROM market_price_alert_events WHERE alert_id=$1 AND observed_at > now()-interval '24 hours' LIMIT 1",[alert.id]);
-        if(!recent.rowCount){
-          await pool.query('INSERT INTO market_price_alert_events(alert_id,price,retailer_name,observed_at) VALUES($1,$2,$3,COALESCE($4::timestamptz,now()))',[alert.id,price,String(p.retailerName).slice(0,180),p.checkedAt||null]);
-          if(pushReady){const subs=await pool.query('SELECT id,subscription FROM market_push_subscriptions WHERE user_id=$1',[alert.user_id]);for(const sub of subs.rows){webpush.sendNotification(sub.subscription,JSON.stringify({title:'Preroll price alert',body:alert.product_label+' is now listed at 
+      const price=Number(p.price),weightGrams=grams(p.weight);
+      if(!p.productName||!p.retailerName||!Number.isFinite(price)||price<=0)continue;
+      const key=hash([norm(p.productName),norm(p.brand),String(weightGrams||p.weight||''),norm(p.retailerName),norm(p.licenseNumber)].join('|'));
+      const checked=p.checkedAt&&Number.isFinite(Date.parse(p.checkedAt))?new Date(p.checkedAt).toISOString():null;
+      normalized.push({product_key:key,product_name:String(p.productName).slice(0,180),brand:String(p.brand||'').slice(0,120),
+        retailer_name:String(p.retailerName).slice(0,180),license_number:String(p.licenseNumber||'').slice(0,100),
+        address:String(p.address||'').slice(0,180),city:String(p.city||'').slice(0,100),weight:String(p.weight||'').slice(0,40),
+        weight_grams:weightGrams,price,price_per_gram:weightGrams?Number((price/weightGrams).toFixed(4)):null,
+        product_url:safeHttpUrl(p.productUrl)||null,provider:String(p.menuProvider||'').slice(0,40),observed_at:checked});
+    }
+    if(!normalized.length)return;
+    await pool.query(
+      "INSERT INTO market_price_observations (product_key,product_name,brand,retailer_name,license_number,address,city,weight,weight_grams,price,price_per_gram,product_url,provider,observed_at) " +
+      "SELECT x.product_key,x.product_name,x.brand,x.retailer_name,x.license_number,x.address,x.city,x.weight,x.weight_grams,x.price,x.price_per_gram,x.product_url,x.provider,COALESCE(x.observed_at,now()) " +
+      "FROM jsonb_to_recordset($1::jsonb) AS x(product_key char(64),product_name varchar(180),brand varchar(120),retailer_name varchar(180),license_number varchar(100),address varchar(180),city varchar(100),weight varchar(40),weight_grams numeric,price numeric,price_per_gram numeric,product_url text,provider varchar(40),observed_at timestamptz)",
+      [JSON.stringify(normalized)]
+    );
+    const alerts=await pool.query(
+      "SELECT a.id,a.user_id,a.product_label,o.price,o.retailer_name,o.observed_at FROM market_price_alerts a " +
+      "JOIN jsonb_to_recordset($1::jsonb) AS o(product_key char(64),price numeric,retailer_name varchar(180),observed_at timestamptz) ON a.product_key=o.product_key " +
+      "WHERE a.active=true AND a.target_price>=o.price",
+      [JSON.stringify(normalized.map(x=>({product_key:x.product_key,price:x.price,retailer_name:x.retailer_name,observed_at:x.observed_at})))]
+    );
+    for(const alert of alerts.rows){
+      const recent=await pool.query("SELECT 1 FROM market_price_alert_events WHERE alert_id=$1 AND observed_at > now()-interval '24 hours' LIMIT 1",[alert.id]);
+      if(recent.rowCount)continue;
+      await pool.query('INSERT INTO market_price_alert_events(alert_id,price,retailer_name,observed_at) VALUES($1,$2,$3,COALESCE($4::timestamptz,now()))',[alert.id,alert.price,alert.retailer_name,alert.observed_at]);
+      if(pushReady){
+        const subs=await pool.query('SELECT id,subscription FROM market_push_subscriptions WHERE user_id=$1',[alert.user_id]);
+        for(const sub of subs.rows){
+          webpush.sendNotification(sub.subscription,JSON.stringify({title:'Preroll price alert',body:alert.product_label+' is now listed at $'+Number(alert.price).toFixed(2)+' at '+alert.retailer_name,url:'https://preroll.org/market-pulse/?label='+encodeURIComponent(alert.product_label)})).catch(async err=>{
+            if(err.statusCode===404||err.statusCode===410)await pool.query('DELETE FROM market_push_subscriptions WHERE id=$1',[sub.id]).catch(()=>{});
+            else console.error('Price alert push failed:',err.message);
+          });
+        }
+      }
     }
   }
 
