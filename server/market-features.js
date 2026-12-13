@@ -176,16 +176,25 @@ module.exports = async function registerMarketFeatures(app, deps) {
       const requested=String(req.query.terpenes||'').split(',').map(x=>norm(x)).filter(Boolean).slice(0,8);
       const effect=norm(req.query.effect||'');
       if(!requested.length&&!effect)return res.status(400).json({error:'Choose at least one terpene or reported effect.'});
-      const rows=await pool.query('SELECT strain_name,thc,terpenes,cbd,source_url,source,fetched_at FROM strain_profiles ORDER BY strain_name LIMIT 10000');
-      const matches=rows.rows.map(r=>{
-        const terp=JSON.stringify(r.terpenes||[]).toLowerCase();
+      const records=typeof deps.fetchVerifiedStrainCatalog==='function'
+        ? await cached('verified-strain-catalog',6*60*60*1000,deps.fetchVerifiedStrainCatalog)
+        : [];
+      const matches=(records||[]).map(row=>{
+        const profile=row.profile||{};
+        const terp=JSON.stringify(profile.terpenes||[]).toLowerCase();
+        const effects=JSON.stringify(profile.effects||'').toLowerCase();
         const hits=requested.filter(t=>terp.includes(t));
-        return {...r,matchedTerpenes:hits,matchScore:requested.length?hits.length/requested.length:0};
-      }).filter(r=>(requested.length?r.matchedTerpenes.length>0:true)&&(!effect||JSON.stringify(r).toLowerCase().includes(effect)))
+        const effectMatch=!effect||effects.includes(effect);
+        const extras=profile.additionalFields||{};
+        const labLinks=Object.entries(extras).filter(([k,v])=>/coa|certificate.of.analysis|lab.report/i.test(k)&&typeof v==='string'&&safeHttpUrl(v)).map(([label,url])=>({label,url:safeHttpUrl(url)}));
+        return {strain_name:row.name,thc:profile.thc??null,cbd:profile.cbd??null,terpenes:profile.terpenes||[],effects:profile.effects||null,
+          source_url:safeHttpUrl(profile.sourceUrl||row.url),source:row.source||'StrainAPI',matchedTerpenes:hits,
+          matchScore:requested.length?hits.length/requested.length:0,effectMatch,labLinks};
+      }).filter(r=>(requested.length?r.matchedTerpenes.length>0:true)&&r.effectMatch)
         .sort((a,b)=>b.matchScore-a.matchScore).slice(0,50);
       res.json({matches,requestedTerpenes:requested,reportedEffectFilter:effect||null,
-        note:'Matches use stored strain-level source profiles. Effects are reported descriptions, not guaranteed outcomes. No lot-level COA is attached unless a source explicitly supplies one.'});
-    } catch(e) { res.status(500).json({error:'Strain matching data is unavailable.'}); }
+        note:'Matches use the connected strain source and its reported strain-level chemistry/effect fields. Source-supplied lab links are displayed only when present; they are not assumed to be lot-specific COAs.'});
+    } catch(e) { console.error('Terpene strain matching failed:',e.message);res.status(502).json({error:'The connected strain source is temporarily unavailable.'}); }
   });
 
   app.get('/api/market/prices/history', async (req,res) => {
