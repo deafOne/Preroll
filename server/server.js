@@ -815,6 +815,67 @@ app.get('/api/media-network/overview',async(req,res)=>{
  }catch(e){console.error('Media Network overview failed:',e.message);res.status(503).json({ok:false,database:false})}
 });
 
+app.get('/api/site/overview',async(req,res)=>{
+ const generatedAt=new Date().toISOString();
+ const [licenseResult,newsResult]=await Promise.allSettled([
+  cached('nylicenses',10*60*1000,getNyLicenses),
+  cached('news',10*60*1000,getCannabisNews)
+ ]);
+ const licenseData=licenseResult.status==='fulfilled'?licenseResult.value:null;
+ const newsData=newsResult.status==='fulfilled'?newsResult.value:null;
+ const licenseRows=Array.isArray(licenseData?.licenses)?licenseData.licenses:[];
+ const retailRows=licenseRows.filter(row=>{
+  const type=String(row.license_type||row.license_category||row.type||'').toLowerCase();
+  const purpose=String(row.business_purpose||row.businessPurpose||'')+' '+JSON.stringify(row.activities||row.business_activities||'');
+  return /adult.?use.*(retail|dispensary)|retail.*dispensary|au retail/.test(type)||(/adult.?use.*microbusiness/.test(type)&&/retail/i.test(purpose));
+ });
+ const activeRetail=retailRows.filter(isActiveRetailLicense).length;
+ const staticCatalog=readStaticStrainCatalog('',20000);
+ const dbCounts={strains:null,strainBackup:null,posts:null,reviews:null,priceObservations:null};
+ let snapshots=[];
+ if(pool){
+  const queries=[
+   ['strains','SELECT COUNT(*)::int AS count FROM strains'],
+   ['strainBackup','SELECT COUNT(*)::int AS count FROM strain_catalog_backup'],
+   ['posts','SELECT COUNT(*)::int AS count FROM posts'],
+   ['reviews','SELECT COUNT(*)::int AS count FROM reviews'],
+   ['priceObservations','SELECT COUNT(*)::int AS count FROM market_price_observations']
+  ];
+  const results=await Promise.all(queries.map(async([key,sql])=>{try{const q=await pool.query(sql);dbCounts[key]=q.rows[0].count}catch(e){dbCounts[key]=null}}));
+  try{const q=await pool.query('SELECT snapshot_day,total_licenses,active_retail,new_licenses_7d,source_fetched_at FROM market_pulse_snapshots ORDER BY snapshot_day DESC LIMIT 14');snapshots=q.rows.reverse()}catch{}
+ }
+ const menuConfigured=Boolean(APISH_API_KEY||CANNMENUS_API_TOKEN);
+ const counts={
+  retailLicenses:licenseData?retailRows.length:null,
+  activeRetailLicenses:licenseData?activeRetail:null,
+  licensedNotOperational:licenseData?Math.max(0,retailRows.length-activeRetail):null,
+  newsStories:newsData?(newsData.articles||[]).length:null,
+  strainCatalog:dbCounts.strains??staticCatalog.total,
+  strainBackup:dbCounts.strainBackup,
+  forumPosts:dbCounts.posts,
+  communityReviews:dbCounts.reviews,
+  observedPriceRecords:dbCounts.priceObservations
+ };
+ res.setHeader('Cache-Control','no-store');
+ res.json({
+  generatedAt,
+  counts,
+  sources:{
+   ocm:{status:licenseData?'live':'unavailable',provider:licenseData?.provider||'New York State OCM / Open Data',source:licenseData?.source||null,fetchedAt:licenseData?.fetchedAt||null,records:licenseRows.length},
+   news:{status:newsData?(newsData.stale?'stale':'live'):'unavailable',provider:newsData?.provider||'Public publisher RSS feeds',updatedAt:newsData?.updatedAt||null,feedCount:newsData?.feedCount??null,stale:Boolean(newsData?.stale)},
+   strains:{status:dbCounts.strains!==null?'database':staticCatalog.error?'unavailable':'static-fallback',provider:'Preroll strain catalog',records:counts.strainCatalog,backupRecords:counts.strainBackup},
+   community:{status:pool?'database':'database_unavailable',provider:'Preroll PostgreSQL',posts:counts.forumPosts,reviews:counts.communityReviews},
+   prices:{status:menuConfigured?'provider_configured':'not_configured',provider:APISH_API_KEY?'Dutchie via API.SH':CANNMENUS_API_TOKEN?'CannMenus':'No live menu provider configured',observations:counts.observedPriceRecords,note:menuConfigured?'Menu availability depends on provider coverage and successful responses.':'The public OCM license feed does not publish retail product prices; no substitute prices are generated.'}
+  },
+  marketHistory:snapshots,
+  methodology:{
+   licenseCounts:'Current public OCM license rows, classified from published license type, status and operational status. License records are not confirmed store openings.',
+   news:'Publisher RSS items are filtered for valid HTTPS source links and recent publication dates; a stale snapshot is labeled.',
+   prices:'Only source-returned menu observations are counted. No estimated or sample prices are inserted.'
+  }
+ });
+});
+
 app.post('/api/signup',rateLimitAuth,async(req,res,next)=>{if(!pool)return res.status(503).json({error:'Database connection is pending.'});
  try{
   const username=String(req.body?.username||'').trim(),email=String(req.body?.email||'').trim().toLowerCase(),password=String(req.body?.password||'');
