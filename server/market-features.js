@@ -221,7 +221,7 @@ module.exports = async function registerMarketFeatures(app, deps) {
         return {strain_name:row.name || profile.name,thc:profile.thc ?? null,cbd:profile.cbd ?? null,terpenes:profile.terpenes || [],
           effects:profile.effects || null,source_url:safeHttpUrl(profile.sourceUrl || row.url),source:row.provider || row.source || 'StrainAPI',
           matchedTerpenes:hits,matchScore:requested.length ? hits.length/requested.length : 0,effectMatch,labLinks,
-          coaSearchUrl:'https://checkweedny.com/?q='+encodeURIComponent(row.name || profile.name || '')};
+          coaSearchUrl:'https://checkweedny.com/'};
       }).filter(r => (requested.length ? r.matchedTerpenes.length>0 : true) && r.effectMatch)
         .sort((a,b) => b.matchScore-a.matchScore).slice(0,50);
       res.json({matches,requestedTerpenes:requested,reportedEffectFilter:effect || null,
