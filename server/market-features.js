@@ -77,6 +77,31 @@ module.exports = async function registerMarketFeatures(app, deps) {
     )
   `);
 
+  function parseCsv(text){
+    const rows=[];let row=[],field='',quoted=false;
+    for(let i=0;i<text.length;i++){
+      const ch=text[i];
+      if(ch==='"'){
+        if(quoted&&text[i+1]==='"'){field+='"';i++}else quoted=!quoted;
+      }else if(ch===','&&!quoted){row.push(field);field=''}
+      else if((ch==='\n'||ch==='\r')&&!quoted){
+        if(ch==='\r'&&text[i+1]==='\n')i++;
+        row.push(field);field='';
+        if(row.some(v=>String(v).length))rows.push(row);
+        row=[];
+      }else field+=ch;
+    }
+    if(field.length||row.length){row.push(field);rows.push(row)}
+    if(!rows.length)return [];
+    const headers=rows.shift().map(v=>String(v||'').trim());
+    return rows.map(values=>Object.fromEntries(headers.map((h,i)=>[h,String(values[i]??'').trim()])));
+  }
+  async function fetchFindWeedNYDirectory(){
+    const response=await fetch('https://findweedny.com/data/dispensaries.csv',{headers:{'Accept':'text/csv','User-Agent':'Preroll.org NY Market Pulse'},signal:AbortSignal.timeout(25000)});
+    if(!response.ok)throw new Error('FindWeedNY directory returned HTTP '+response.status);
+    return parseCsv(await response.text());
+  }
+
   const norm = v => String(v || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
   const licenseNumber = row => String(row.license_number || row.license_no || row.license_id || '').trim();
   const licenseType = row => String(row.license_type || row.license_category || row.type || '').trim();
@@ -332,10 +357,22 @@ module.exports = async function registerMarketFeatures(app, deps) {
   app.get('/api/widgets/dispensaries', async (req,res) => {
     try {
       const data=await cached('nylicenses',10*60*1000,getNyLicenses);
-      const records=(data.licenses||[]).filter(isActiveRetailLicense).map(publicDispensaryRecord).filter(x=>x.name&&x.licenseNumber);
+      let geo=new Map(),geoUpdatedAt=null;
+      try{
+        const rows=await cached('findweedny-geocoded-directory',24*60*60*1000,fetchFindWeedNYDirectory);
+        for(const row of rows){const key=String(row.id||row.licenseNumber||row.license_number||'').trim().toLowerCase();if(key)geo.set(key,row)}
+        geoUpdatedAt='FindWeedNY public CSV cached for 24 hours';
+      }catch(e){console.warn('Optional FindWeedNY geocodes unavailable:',e.message)}
+      const records=(data.licenses||[]).filter(isActiveRetailLicense).map(row=>{
+        const base=publicDispensaryRecord(row),extra=geo.get(String(base.licenseNumber||'').toLowerCase())||{};
+        const lat=Number(extra.latitude||extra.lat),lng=Number(extra.longitude||extra.lng||extra.lon);
+        return {...base,latitude:Number.isFinite(lat)&&lat!==0?lat:base.latitude,longitude:Number.isFinite(lng)&&lng!==0?lng:base.longitude,
+          geocodeAccuracy:extra.geocodeAccuracy||extra.geocode_accuracy||null,
+          geocodeSource:extra.latitude||extra.lat?'FindWeedNY / OpenStreetMap':'OCM source'};
+      }).filter(x=>x.name&&x.licenseNumber);
       res.setHeader('Access-Control-Allow-Origin','*');
       res.setHeader('Cache-Control','public,max-age=300');
-      res.json({source:data.source,updatedAt:data.fetchedAt,count:records.length,dispensaries:records.slice(0,500)});
+      res.json({source:data.source,updatedAt:data.fetchedAt,geocodeSource:'FindWeedNY open geocoded dataset (CC BY 4.0)',geocodeUpdatedAt:geoUpdatedAt,count:records.length,dispensaries:records.slice(0,500)});
     } catch(e) { res.status(502).json({error:'OCM directory widget data unavailable.'}); }
   });
 
