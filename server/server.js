@@ -590,7 +590,7 @@ function isActiveRetailLicense(row){
  const type=String(pick(['license_type','license_category','type'])).toLowerCase();
  const status=String(pick(['license_status','status','current_status'])).toLowerCase();
  const operational=String(pick(['operational_status','operating_status'])).toLowerCase();
- if(!/adult.?use.*retail|retail.*dispensary|au retail/.test(type))return false;
+ if(!/adult.?use.*(retail|dispensary)|retail.*dispensary|au retail/.test(type) && !(/adult.?use.*microbusiness/.test(type) && /retail/.test(String(pick(['business_purpose','businessPurpose'])||'')+' '+JSON.stringify(pick(['activities','business_activities'])||''))))return false;
  if(/non.?operational|not operational|inactive|closed|suspend|revok|cancel|surrender|expired|denied|terminated/.test(operational+' '+status))return false;
  if(/operational/.test(operational))return true;
  return /active|operational|issued/.test(status);
