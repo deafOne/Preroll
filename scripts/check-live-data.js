@@ -42,7 +42,9 @@ async function main() {
   const pages = [
     ['Homepage', 'index.html'],
     ['News', 'news/index.html'],
-    ['New York market', 'index.html'],
+    ['New York market', 'market-pulse/index.html'],
+    ['Dispensary directory', 'dispensaries/index.html'],
+    ['Flower price comparison', 'prices/index.html'],
     ['Strain library', 'strains/index.html'],
     ['Guides', 'guides/index.html'],
     ['Forum', 'forum/index.html'],
@@ -86,7 +88,8 @@ async function main() {
     ['New York OCM license feed', '/api/ny/licenses', OCM_TIMEOUT_MS],
     ['Strain catalog', '/api/strains?limit=1', API_TIMEOUT_MS],
     ['Community discussions', '/api/posts', API_TIMEOUT_MS],
-    ['Community reviews', '/api/reviews', API_TIMEOUT_MS]
+    ['Community reviews', '/api/reviews', API_TIMEOUT_MS],
+    ['Unified live-data overview', '/api/site/overview', API_TIMEOUT_MS]
   ];
   const results = await Promise.allSettled(checks.map(async ([name, endpoint, timeout]) => {
     const data = await get(endpoint, timeout);
@@ -112,12 +115,25 @@ async function main() {
     if (endpoint === '/api/reviews' && !Array.isArray(data) && !Array.isArray(data.reviews)) {
       throw new Error('Community reviews response has an unexpected shape');
     }
+    if (endpoint === '/api/site/overview') {
+      if (!data.counts || !data.sources || !data.sources.ocm || !data.sources.news ||
+          !data.sources.strains || !data.sources.community || !data.sources.prices) {
+        throw new Error('Unified overview is missing one or more source status groups');
+      }
+      if (!['live','unavailable'].includes(data.sources.ocm.status)) {
+        throw new Error('OCM source status has an unexpected value');
+      }
+      if (!['live','stale','unavailable'].includes(data.sources.news.status)) {
+        throw new Error('News source status has an unexpected value');
+      }
+    }
     const count = Array.isArray(data) ? data.length :
       Array.isArray(data.articles) ? data.articles.length :
       Array.isArray(data.licenses) ? data.licenses.length :
       Array.isArray(data.strains) ? (data.total ?? data.strains.length) :
       Array.isArray(data.posts) ? data.posts.length :
       Array.isArray(data.reviews) ? data.reviews.length :
+      endpoint === '/api/site/overview' ? Object.keys(data.sources || {}).length + ' source groups' :
       (data.database ? 'database connected' : 'ok');
     return { name, count };
   }));
