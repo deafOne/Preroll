@@ -10,7 +10,7 @@ async function api(path,opts={}){
 function status(el,message){el.textContent=message;el.className='mp-status';}
 function renderLicense(rows){
  $('licenseResults').innerHTML=rows.map(x=>{
-  const state=x.classification==='active'?'Active OCM match':x.classification==='inactive'?'Inactive / adverse status':x.classification==='pending'?'Pending / provisional':'Status unconfirmed';
+  const state=x.classification==='active'?'Active and operational':x.classification==='licensed_not_operational'?'Licensed — not yet operational':x.classification==='inactive'?'Inactive / adverse status':x.classification==='pending'?'Pending / provisional':'Status unconfirmed';
   const color=x.classification==='active'?'mp-good':x.classification==='inactive'?'mp-danger':'mp-warn';
   return '<article class="mp-card"><span class="mp-chip">'+esc(state)+'</span><h3>'+esc(x.name||'Name not published')+'</h3><p>'+esc([x.address,x.city,x.county,'NY',x.zip].filter(Boolean).join(', '))+'</p><p>License: '+esc(x.licenseNumber)+'<br>Type: '+esc(x.licenseType)+'<br>License status: '+esc(x.sourceStatus)+'<br>Operational status: '+esc(x.operationalStatus||'Not published')+'</p><strong class="'+color+'">'+esc(state)+'</strong></article>';
  }).join('');
