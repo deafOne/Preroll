@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Request current OCM snapshot
         run: |
-          curl --fail --silent --show-error --max-time 45 \
+          curl --fail --silent --show-error --max-time 90 \
             "https://preroll-v2wf.onrender.com/api/market-pulse" \
             -H "Accept: application/json" \
             -o market-pulse.json
