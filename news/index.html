@@ -14,6 +14,10 @@
 <section class="news-feed-section">
  <div class="news-feed-heading"><div><p class="eyebrow">THE LATEST</p><h2>What's being reported.</h2></div><div class="news-feed-status"><span id="newsStatus" role="status" aria-live="polite">Connecting to publishers…</span><button id="refreshNews" class="btn ghost small" type="button">↻ Refresh</button></div></div>
  <div class="news-controls"><label class="news-search-label" for="newsSearch">Search stories</label><input id="newsSearch" type="search" placeholder="Search headlines, topics, publishers…" autocomplete="off"><label class="sr-only" for="sourceFilter">Filter by publisher</label><select id="sourceFilter"><option value="">All publishers</option></select><span id="resultCount" class="news-result-count">Loading stories…</span></div>
+ <section class="publisher-intel" aria-labelledby="publisherIntelTitle">
+  <div class="publisher-intel-head"><div><p class="eyebrow">PUBLISHER NETWORK</p><h3 id="publisherIntelTitle">Ten independent perspectives.</h3><p>Source coverage updates with each feed refresh. A publisher is marked live only when its feed responds successfully.</p></div><div class="publisher-intel-total"><strong id="publisherLiveCount">—</strong><span>feeds responding</span></div></div>
+  <div id="publisherViz" class="publisher-viz" aria-live="polite"><p class="muted">Checking publisher feeds…</p></div>
+ </section>
  <div id="newsNotice" class="news-notice" hidden></div>
  <div id="newsGrid" class="news-grid"><p class="muted">Loading current publisher stories…</p></div>
 </section>
