@@ -18,23 +18,26 @@ function unitPrice(p){const g=weightGrams(p.weight);return g&&g>0&&Number.isFini
 function setStatus(message,kind='neutral'){const el=$('pcStatus');el.innerHTML='<span class="pc-pulse '+(kind==='live'?'live':kind==='warn'?'warn':'')+'"><i></i>'+esc(message)+'</span><span id="pcUpdated">'+(snapshot?'Snapshot '+new Date(snapshot.fetchedAt).toLocaleString():'No live price snapshot loaded')+'</span>'}
 function setEmpty(message){$('pcResults').innerHTML='<div class="pc-empty">'+esc(message)+'</div>'}
 function currentFilters(){
- const q=norm($('pcQuery').value),shop=$('pcShopFilter').value,max=Number($('pcMaxPrice').value),min=Number($('pcMinThc').value);
- return products.filter(p=>(!q||norm([p.productName,p.brand,p.retailerName].join(' ')).includes(q))&&(!shop||p.retailerName===shop)&&(!Number.isFinite(max)||$('pcMaxPrice').value===''||p.price<=max)&&(!Number.isFinite(min)||$('pcMinThc').value===''||(p.thc!==null&&p.thc>=min)));
+ const q=norm($('pcQuery').value),shop=$('pcShopFilter').value,max=Number($('pcMaxPrice').value),min=Number($('pcMinThc').value),minTerps=Number($('pcMinTerps')?.value),dealFilter=$('pcDealsFilter')?.value||'all';
+ return products.filter(p=>(!q||norm([p.productName,p.brand,p.retailerName].join(' ')).includes(q))&&(!shop||p.retailerName===shop)&&(!Number.isFinite(max)||$('pcMaxPrice').value===''||p.price<=max)&&(!Number.isFinite(min)||$('pcMinThc').value===''||(p.thc!==null&&p.thc>=min))&&(!Number.isFinite(minTerps)||$('pcMinTerps').value===''||(p.totalTerpenes!==null&&p.totalTerpenes>=minTerps))&&(dealFilter==='all'||(dealFilter==='specials'?p.onSpecial:!p.onSpecial)));
 }
 function sorted(list){
- const mode=$('pcSort').value;return list.slice().sort((a,b)=>mode==='distance'?(a.distanceMiles??999)-(b.distanceMiles??999):mode==='thc'?(b.thc??-1)-(a.thc??-1):mode==='unit'?(unitPrice(a)??Infinity)-(unitPrice(b)??Infinity):(a.price??Infinity)-(b.price??Infinity));
+ const mode=$('pcSort').value;return list.slice().sort((a,b)=>mode==='distance'?(a.distanceMiles??999)-(b.distanceMiles??999):mode==='thc'?(b.thc??-1)-(a.thc??-1):mode==='terpenes'?(b.totalTerpenes??-1)-(a.totalTerpenes??-1):mode==='unit'?(unitPrice(a)??Infinity)-(unitPrice(b)??Infinity):(a.price??Infinity)-(b.price??Infinity));
 }
+function median(values){const a=values.filter(Number.isFinite).sort((x,y)=>x-y);if(!a.length)return null;const m=Math.floor(a.length/2);return a.length%2?a[m]:(a[m-1]+a[m])/2}
 function storeGroups(list){
  const map=new Map();for(const p of list){const k=p.retailerName||'Licensed retailer';if(!map.has(k))map.set(k,{name:k,items:[],distance:p.distanceMiles,address:p.address,city:p.city});map.get(k).items.push(p)}
- return [...map.values()].map(s=>({...s,lowest:Math.min(...s.items.map(x=>x.price)),average:s.items.reduce((n,x)=>n+x.price,0)/s.items.length})).sort((a,b)=>a.lowest-b.lowest);
+ return [...map.values()].map(s=>{const units=s.items.map(unitPrice).filter(Number.isFinite);return {...s,lowest:Math.min(...s.items.map(x=>x.price)),lowestUnit:units.length?Math.min(...units):null,medianUnit:median(units),specials:s.items.filter(x=>x.onSpecial).length,average:s.items.reduce((n,x)=>n+x.price,0)/s.items.length}}).sort((a,b)=>(a.lowestUnit??Infinity)-(b.lowestUnit??Infinity));
 }
 function renderMetrics(list,groups){
  $('pcMetricProducts').textContent=list.length.toLocaleString();
  $('pcMetricShops').textContent=groups.length.toLocaleString();
  const best=list.length?list.reduce((a,b)=>a.price<=b.price?a:b):null;
- $('pcMetricBest').textContent=best?money(best.price):'—';
- $('pcMetricBestLabel').textContent=best?best.retailerName+' · '+(best.weight||'package size n/a'):'Across current results';
- $('pcMetricAverage').textContent=list.length?money(list.reduce((n,p)=>n+p.price,0)/list.length):'—';
+ const bestUnit=list.map(p=>({p,value:unitPrice(p)})).filter(x=>x.value!==null).sort((a,b)=>a.value-b.value)[0];
+ $('pcMetricBest').textContent=bestUnit?money(bestUnit.value):'—';
+ $('pcMetricBestLabel').textContent=bestUnit?bestUnit.p.retailerName+' · '+(bestUnit.p.weight||'package size n/a'):'Unit weight not supplied';
+ const medianUnit=median(list.map(unitPrice).filter(Number.isFinite));
+ $('pcMetricAverage').textContent=medianUnit!==null?money(medianUnit):'—';
 }
 function renderStores(groups){
  const select=$('pcShopFilter'),previous=select.value;
@@ -45,15 +48,21 @@ function renderStores(groups){
  $('pcStores').querySelectorAll('[data-shop]').forEach(btn=>btn.addEventListener('click',()=>{select.value=btn.dataset.shop;render()}));
 }
 function renderBars(groups){
- const top=groups.slice(0,8),max=Math.max(1,...top.map(s=>s.lowest));
- $('pcPriceBars').innerHTML=top.length?top.map(s=>'<div class="pc-bar-row"><span class="pc-bar-name" title="'+esc(s.name)+'">'+esc(s.name)+'</span><div class="pc-bar-track"><div class="pc-bar-fill" style="width:'+Math.max(2,Math.round(s.lowest/max*100))+'%"></div></div><b class="pc-bar-value">'+money(s.lowest)+'</b></div>').join(''):'<p class="pc-muted">No price data yet.</p>';
+ const top=groups.slice(0,8),max=Math.max(1,...top.map(s=>s.lowestUnit||0));
+ $('pcPriceBars').innerHTML=top.length?top.map(s=>'<div class="pc-bar-row"><span class="pc-bar-name" title="'+esc(s.name)+'">'+esc(s.name)+'</span><div class="pc-bar-track"><div class="pc-bar-fill" style="width:'+Math.max(2,Math.round((s.lowestUnit||0)/max*100))+'%"></div></div><b class="pc-bar-value">'+(s.lowestUnit!==null?money(s.lowestUnit)+'/g':'—')+'</b></div>').join(''):'<p class="pc-muted">No price data yet.</p>';
 }
 function card(p,best){
  const url=safeUrl(p.productUrl),unit=unitPrice(p),place=[p.address,p.city].filter(Boolean).join(', ');
  const map=place?'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(place):'';
- const tags=[p.weight,p.thc!==null&&p.thc!==undefined?'THC '+p.thc+'%':'THC n/a',p.cbd!==null&&p.cbd!==undefined?'CBD '+p.cbd+'%':'',unit!==null?money(unit)+'/g':''].filter(Boolean);
- return '<article class="pc-card '+(best?'best':'')+'"><div class="pc-card-top"><span class="pc-brand">'+esc(p.brand||'Flower product')+'</span>'+(best?'<span class="pc-best">LOWEST PRICE</span>':'')+'</div><h3>'+esc(p.productName||'Unnamed flower')+'</h3><div class="pc-price-line"><strong class="pc-price">'+money(p.price)+'</strong><span class="pc-unit">'+(unit!==null?money(unit)+' / gram':'unit price unavailable')+'</span></div><div class="pc-meta">'+tags.map(x=>'<span>'+esc(x)+'</span>').join('')+'</div><div class="pc-retailer">'+esc(p.retailerName||'Licensed retailer')+'</div><p class="pc-muted">'+esc(place||'Address not supplied')+(Number.isFinite(p.distanceMiles)?' · '+p.distanceMiles.toFixed(1)+' mi away':'')+'</p><p class="pc-muted">Menu checked: '+esc(p.checkedAt?new Date(p.checkedAt).toLocaleString():'timestamp unavailable')+(p.quantityAvailable!==null&&p.quantityAvailable!==undefined?' · Listed quantity: '+esc(p.quantityAvailable):'')+'</p><div class="pc-card-actions">'+(url?'<a class="btn primary small" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open live menu ↗</a>':'<span class="pc-muted">Menu link unavailable</span>')+(map?'<a class="btn ghost small" href="'+map+'" target="_blank" rel="noopener noreferrer">Directions ↗</a>':'')+(p.productKey?'<a class="btn ghost small" href="../market-pulse/?productKey='+encodeURIComponent(p.productKey)+'&label='+encodeURIComponent(p.productName||'')+'">Price history / alert ↗</a>':'')+'</div></article>';
+ const image=safeUrl(p.imageUrl),lab=safeUrl(p.labResultsUrl);
+ const tags=[p.weight,p.strainType,p.thc!==null&&p.thc!==undefined?'THC '+p.thc+'%':'THC n/a',p.cbd!==null&&p.cbd!==undefined?'CBD '+p.cbd+'%':'',p.totalTerpenes!==null&&p.totalTerpenes!==undefined?'Terpenes '+p.totalTerpenes+'%':'',unit!==null?money(unit)+'/g':''].filter(Boolean);
+ const terp=(Array.isArray(p.terpenes)?p.terpenes:[]).slice(0,4).map(t=>typeof t==='string'?t:(t.name||t.terpene||t.title||'')).filter(Boolean);
+ const effects=Object.entries(p.effects&&typeof p.effects==='object'?p.effects:{}).sort((a,b)=>Number(b[1])-Number(a[1])).slice(0,3).map(([k])=>k);
+ const specials=(Array.isArray(p.specials)?p.specials:[]).slice(0,2).map(x=>typeof x==='string'?x:(x.name||x.title||x.description||'')).filter(Boolean);
+ const inventory=Number.isFinite(Number(p.quantityAvailable))?'Listed quantity: '+Number(p.quantityAvailable):'Inventory quantity not supplied';
+ return '<article class="pc-card '+(best?'best':'')+'"><div class="pc-card-top"><span class="pc-brand">'+esc(p.brand||'Flower product')+'</span>'+(best?'<span class="pc-best">BEST UNIT VALUE</span>':'')+'</div>'+(image?'<img class="pc-card-image" src="'+esc(image)+'" alt="'+esc(p.productName||'Cannabis flower product')+'" loading="lazy" decoding="async">':'')+'<h3>'+esc(p.productName||'Unnamed flower')+'</h3><div class="pc-price-line"><strong class="pc-price">'+money(p.price)+'</strong><span class="pc-unit">'+(unit!==null?money(unit)+' / gram':'unit price unavailable')+'</span></div><div class="pc-card-attributes">'+tags.map(x=>'<span>'+esc(x)+'</span>').join('')+'</div><div class="pc-card-badges">'+(p.onSpecial?'<span class="sale">ON SPECIAL'+(p.specialPrice!==null?' · '+money(p.specialPrice):'')+'</span>':'')+(p.quantityAvailable>0?'<span>IN STOCK · '+esc(p.quantityAvailable)+'</span>':'')+'</div>'+(terp.length?'<p class="pc-card-chemistry"><strong>Terpenes:</strong> '+esc(terp.join(' · '))+'</p>':'')+(effects.length?'<p class="pc-card-chemistry"><strong>Reported effects:</strong> '+esc(effects.join(' · '))+'</p>':'')+(specials.length?'<p class="pc-card-chemistry"><strong>Offer:</strong> '+esc(specials.join(' · '))+'</p>':'')+'<div class="pc-retailer">'+esc(p.retailerName||'Licensed retailer')+'</div><p class="pc-muted">'+esc(place||'Address not supplied')+(Number.isFinite(p.distanceMiles)?' · '+p.distanceMiles.toFixed(1)+' mi away':'')+'</p><p class="pc-muted">Menu checked: '+esc(p.checkedAt?new Date(p.checkedAt).toLocaleString():'timestamp unavailable')+' · '+esc(inventory)+'</p><div class="pc-card-actions">'+(url?'<a class="btn primary small" href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">Open live menu ↗</a>':'<span class="pc-muted">Menu link unavailable</span>')+(lab?'<a class="pc-lab-link" href="'+esc(lab)+'" target="_blank" rel="noopener noreferrer">Lab results ↗</a>':'')+(map?'<a class="btn ghost small" href="'+map+'" target="_blank" rel="noopener noreferrer">Directions ↗</a>':'')+(p.productKey?'<a class="btn ghost small" href="../market-pulse/?productKey='+encodeURIComponent(p.productKey)+'&label='+encodeURIComponent(p.productName||'')+'">Price history / alert ↗</a>':'')+'</div></article>';
 }
+
 function renderCompare(list){
  const groups=new Map();for(const p of list){const key=[norm(p.brand),norm(p.productName),norm(p.weight)].join('|');if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}
  const comparable=[...groups.values()].filter(g=>g.length>1).sort((a,b)=>Math.min(...a.map(x=>x.price))-Math.min(...b.map(x=>x.price)));
