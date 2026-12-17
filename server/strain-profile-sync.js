@@ -273,7 +273,7 @@ async function saveProfile(name, key, catalogItem) {
   const flavor = first(item, ['flavor','flavour','flavor_profile']);
   const aroma = first(item, ['aroma','aroma_profile']);
   const flowering = first(item, ['flowering','flowering_time','flowering_days']);
-  const yield = first(item, ['yield','yield_potential']);
+  const yieldValue = first(item, ['yield','yield_potential']);
   const updated = first(item, ['updated_at','modified','date_modified','published_at']);
   const missing = [];
   if (!hasValue(thc)) missing.push('THC');
@@ -340,7 +340,7 @@ async function saveProfile(name, key, catalogItem) {
     hasValue(flavor) ? JSON.stringify(flavor) : null,
     hasValue(aroma) ? JSON.stringify(aroma) : null,
     hasValue(flowering) ? JSON.stringify(flowering) : null,
-    hasValue(yield) ? JSON.stringify(yield) : null,
+    hasValue(yieldValue) ? JSON.stringify(yieldValue) : null,
     JSON.stringify(additionalFields),
     sourceUrl || null,
     updated && !Number.isNaN(Date.parse(updated)) ? new Date(updated).toISOString() : null
