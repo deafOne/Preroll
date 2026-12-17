@@ -114,14 +114,14 @@ module.exports = async function registerMarketFeatures(app, deps) {
         cbd:p.cbd!==null&&p.cbd!==undefined&&Number.isFinite(Number(p.cbd))?Number(p.cbd):null,
         total_terpenes:p.totalTerpenes!==null&&p.totalTerpenes!==undefined&&Number.isFinite(Number(p.totalTerpenes))?Number(p.totalTerpenes):null,
         strain_type:String(p.strainType||'').slice(0,40)||null,on_special:Boolean(p.onSpecial),
-        original_price:Number.isFinite(Number(p.originalPrice))?Number(p.originalPrice):null,
+        original_price:p.originalPrice!==null&&p.originalPrice!==undefined&&Number.isFinite(Number(p.originalPrice))?Number(p.originalPrice):null,
         special_price:p.specialPrice!==null&&p.specialPrice!==undefined&&Number.isFinite(Number(p.specialPrice))?Number(p.specialPrice):null,
-        quantity_available:Number.isFinite(Number(p.quantityAvailable))?Math.trunc(Number(p.quantityAvailable)):null,
+        quantity_available:p.quantityAvailable!==null&&p.quantityAvailable!==undefined&&p.quantityAvailable!==''&&Number.isFinite(Number(p.quantityAvailable))?Math.trunc(Number(p.quantityAvailable)):null,
         terpenes:Array.isArray(p.terpenes)?p.terpenes.slice(0,12):[],effects:p.effects&&typeof p.effects==='object'?p.effects:{},
         specials:Array.isArray(p.specials)?p.specials.slice(0,8):[],image_url:safeHttpUrl(p.imageUrl)||null,
         lab_results_url:safeHttpUrl(p.labResultsUrl)||null,menu_updated_at:p.lastMenuUpdatedAt&&Number.isFinite(Date.parse(p.lastMenuUpdatedAt))?new Date(p.lastMenuUpdatedAt).toISOString():null,
-        retailer_latitude:Number.isFinite(Number(p.retailerLatitude))?Number(p.retailerLatitude):null,
-        retailer_longitude:Number.isFinite(Number(p.retailerLongitude))?Number(p.retailerLongitude):null,
+        retailer_latitude:p.retailerLatitude!==null&&p.retailerLatitude!==undefined&&Number.isFinite(Number(p.retailerLatitude))?Number(p.retailerLatitude):null,
+        retailer_longitude:p.retailerLongitude!==null&&p.retailerLongitude!==undefined&&Number.isFinite(Number(p.retailerLongitude))?Number(p.retailerLongitude):null,
         menu_product_id:String(p.menuProductId||'').slice(0,100)||null
       });
     }
