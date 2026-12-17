@@ -123,7 +123,8 @@ async function loadMarketOverview(){
 }
 $('pcOverviewRefresh')?.addEventListener('click',loadMarketOverview);
 loadMarketOverview();
-\nfunction locate(){
+
+function locate(){
  if(!navigator.geolocation){setStatus('This browser does not support location access.','warn');return}
  $('pcLocate').disabled=true;setStatus('Waiting for location permission…');
  navigator.geolocation.getCurrentPosition(position=>{
