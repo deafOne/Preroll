@@ -32,7 +32,6 @@ function storeGroups(list){
 function renderMetrics(list,groups){
  $('pcMetricProducts').textContent=list.length.toLocaleString();
  $('pcMetricShops').textContent=groups.length.toLocaleString();
- const best=list.length?list.reduce((a,b)=>a.price<=b.price?a:b):null;
  const bestUnit=list.map(p=>({p,value:unitPrice(p)})).filter(x=>x.value!==null).sort((a,b)=>a.value-b.value)[0];
  $('pcMetricBest').textContent=bestUnit?money(bestUnit.value):'—';
  $('pcMetricBestLabel').textContent=bestUnit?bestUnit.p.retailerName+' · '+(bestUnit.p.weight||'package size n/a'):'Unit weight not supplied';
@@ -91,7 +90,7 @@ function render(){
  $('pcResultCount').textContent=list.length.toLocaleString()+' listings from '+groups.length.toLocaleString()+' matched retailers';
  $('pcExport').disabled=!list.length;
  if(view==='compare'){renderCompare(list);$('pcResultsTitle').textContent='Compare the same product';}
- else{$('pcResultsTitle').textContent='Live flower listings';const best=list.length?list.reduce((a,b)=>a.price<=b.price?a:b):null;$('pcResults').innerHTML=list.length?list.map(p=>card(p,best&&p===best)).join(''):'<div class="pc-empty">No listings match these filters. Try clearing filters or widening your search radius.</div>'}
+ else{$('pcResultsTitle').textContent='Live flower listings';const best=list.map(p=>({p,value:unitPrice(p)})).filter(x=>x.value!==null).sort((a,b)=>a.value-b.value)[0]?.p;$('pcResults').innerHTML=list.length?list.map(p=>card(p,best&&p===best)).join(''):'<div class="pc-empty">No listings match these filters. Try clearing filters or widening your search radius.</div>'}
 }
 async function loadHistoricalInsights(){
  if(!coords||!API||historyLoading||Date.now()-lastHistoryCheck<5*60*1000)return;
