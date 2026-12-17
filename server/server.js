@@ -6,6 +6,7 @@ const {Pool}=require('pg');
 const cookieParser=require('cookie-parser');
 const {spawn}=require('child_process');
 const registerMarketFeatures=require('./market-features');
+const registerTerpenstein=require('./terpenstein-engine');
 
 // Per-process abuse controls. Use a shared edge limiter when running multiple instances.
 const requestHits=new Map();
@@ -24,6 +25,8 @@ const rateLimitApi=(req,res,next)=>rateLimitWindow(req,res,next,{key:'api',max:1
 const rateLimitAuth=(req,res,next)=>rateLimitWindow(req,res,next,{key:'auth:'+req.path,windowMs:15*60*1000,max:12,message:'Too many authentication attempts. Please try again later.'});
 const rateLimitWrites=(req,res,next)=>rateLimitWindow(req,res,next,{key:'write',max:30});
 const rateLimitProfile=(req,res,next)=>rateLimitWindow(req,res,next,{key:'profile-lookup',windowMs:60*1000,max:8,message:'Too many profile lookups. Please wait before trying again.'});
+const rateLimitAsk=(req,res,next)=>rateLimitWindow(req,res,next,{key:'terpenstein-ask',windowMs:60*1000,max:12,message:'Dr. Terpenstein is receiving many questions. Please wait a moment.'});
+const rateLimitFeedback=(req,res,next)=>rateLimitWindow(req,res,next,{key:'terpenstein-feedback',windowMs:60*60*1000,max:20,message:'Feedback limit reached. Please try again later.'});
 setInterval(()=>{const cutoff=Date.now()-30*60*1000;for(const [k,v] of requestHits)if(v.start<cutoff)requestHits.delete(k);if(requestHits.size>10000){const oldest=[...requestHits.entries()].sort((a,b)=>a[1].start-b[1].start).slice(0,requestHits.size-8000);for(const [k] of oldest)requestHits.delete(k)}},5*60*1000).unref();
 
 const app=express();
@@ -1058,6 +1061,8 @@ app.use((err,req,res,next)=>{
 });
 init().then(async()=>{
  if(pool)await registerMarketFeatures(app,{pool,auth,rateLimitWrites,cached,getNyLicenses,isActiveRetailLicense,publicDispensaryRecord,safeHttpUrl,fetchVerifiedStrainCatalog});
+ await registerTerpenstein(app,{pool,rateLimitAsk,rateLimitFeedback,getCannabisNews,getNyLicenses,fetchVerifiedStrainCatalog});
+ console.log('Dr. Terpenstein source-grounded intelligence engine registered.');
  const server=app.listen(PORT,()=>console.log('Preroll.org API listening on '+PORT));
   server.requestTimeout=30000;
   server.headersTimeout=15000;
