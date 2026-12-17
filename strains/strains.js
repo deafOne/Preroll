@@ -1,12 +1,12 @@
 'use strict';
-const API_URL=String((window.PREROLL_CONFIG&&window.PREROLL_CONFIG.API_URL)||'').replace(/\\/+$/,'');
+const API_URL=String((window.PREROLL_CONFIG&&window.PREROLL_CONFIG.API_URL)||'').replace(/\/+$/,'');
 const $=s=>document.querySelector(s),PAGE_SIZE=24;
 let catalog=[],page=1,currentRows=[],activeTrigger=null;
 const failedImages=new Set();
 function esc(s=''){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
-function normalize(s=''){return String(s).normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
-function cleanStrainName(value,id=''){let name=String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\\s+/g,' ').trim();if(!name||/@font-face|font-family\\s*:|url\\s*\\(|\\.woff2?\\b/i.test(name))name=String(id||'').replace(/\\.(?:html?|json)$/i,'').split(/[-_]+/).filter(Boolean).map(x=>x.length<=3?x.toUpperCase():x[0].toUpperCase()+x.slice(1)).join(' ');return name.slice(0,180)}
-function junkStarTitle(name=''){return /\\b\\d+(?:\\.\\d+)?\\s*stars?\\b|\\b0\\s*[-–—]\\s*\\*\\s*stars?\\b/i.test(String(name))}
+function normalize(s=''){return String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
+function cleanStrainName(value,id=''){let name=String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\s+/g,' ').trim();if(!name||/@font-face|font-family\s*:|url\s*\(|\.woff2?\b/i.test(name))name=String(id||'').replace(/\.(?:html?|json)$/i,'').split(/[-_]+/).filter(Boolean).map(x=>x.length<=3?x.toUpperCase():x[0].toUpperCase()+x.slice(1)).join(' ');return name.slice(0,180)}
+function junkStarTitle(name=''){return /\b\d+(?:\.\d+)?\s*stars?\b|\b0\s*[-–—]\s*\*\s*stars?\b/i.test(String(name))}
 function displayValue(value){
  if(value===null||value===undefined||value==='')return '';
  if(Array.isArray(value))return value.map(displayValue).filter(Boolean).join(', ');
@@ -17,7 +17,7 @@ function displayValue(value){
  }
  return String(value);
 }
-function percentValue(value){const v=displayValue(value);if(!v)return '';return /%|percent|mg\\s*\\//i.test(v)||!/^\\s*\\d+(?:\\.\\d+)?(?:\\s*[–-]\\s*\\d+(?:\\.\\d+)?)?\\s*$/.test(v)?v:v+'%'}
+function percentValue(value){const v=displayValue(value);if(!v)return '';return /%|percent|mg\s*\//i.test(v)||!/^\s*\d+(?:\.\d+)?(?:\s*[–-]\s*\d+(?:\.\d+)?)?\s*$/.test(v)?v:v+'%'}
 function fact(label,value){const v=displayValue(value);return v?'<div class="strain-fact"><span>'+esc(label)+'</span><strong>'+esc(v)+'</strong></div>':''}
 function formatDate(value){if(!value)return 'Not supplied';const d=new Date(value);return Number.isNaN(d.getTime())?'Not supplied':d.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})}
 function profileReady(s){const p=s.profile||{};return Boolean(s.name&&p.description&&p.description.length>=20&&p.thc!==null&&p.thc!==undefined&&p.cbd!==null&&p.cbd!==undefined&&p.terpenes&&displayValue(p.terpenes)&&p.imageUrl&&p.imagePageUrl&&p.imageLicense&&p.sourceUrl)}
