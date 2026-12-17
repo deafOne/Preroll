@@ -140,7 +140,7 @@ async function fetchApiShJson(url,options={}){
   if(Number.isFinite(actual)&&actual>1&&pool)await pool.query("UPDATE market_provider_credit_usage SET credits_used=credits_used+$3-1,updated_at=now() WHERE provider='api.sh' AND month_start=$1 AND credits_used+$3-1<=900",[reservation.month,'api.sh',actual]).catch(()=>{});
   return data;
  }catch(error){
-  if(!error.status)await releaseApiShCredit(reservation.month);
+  // Unknown network outcomes remain reserved: this avoids exceeding the free credit cap if the upstream completed the call before the connection failed.
   throw error;
  }
 }
