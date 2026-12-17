@@ -60,9 +60,25 @@ function renderCompare(list){
  if(!comparable.length){setEmpty('No exact product + package matches appear across multiple shops in the current results. Try a broader search or a larger radius.');return}
  $('pcResults').innerHTML=comparable.map(g=>{g.sort((a,b)=>a.price-b.price);const p=g[0];const diff=g[g.length-1].price-p.price;return '<section class="pc-compare-group"><h3>'+esc(p.brand||'')+' · '+esc(p.productName)+' · '+esc(p.weight||'size not listed')+'</h3>'+g.map((x,i)=>'<div class="pc-compare-row"><span>'+esc(x.retailerName)+'</span><strong>'+money(x.price)+'</strong><small>'+(i===0?'Lowest':('+'+money(x.price-p.price)))+'</small></div>').join('')+'<p class="pc-muted">Potential difference across these listed prices: '+money(diff)+'. Verify identical product, package and final checkout total.</p></section>'}).join('');
 }
+function renderIntelligence(list,groups){
+ const unit=list.map(unitPrice).filter(Number.isFinite),low=unit.length?Math.min(...unit):null,high=unit.length?Math.max(...unit):null;
+ const thc=list.map(p=>Number(p.thc)).filter(Number.isFinite),avgThc=thc.length?thc.reduce((a,b)=>a+b,0)/thc.length:null;
+ const specials=list.filter(p=>p.onSpecial).length,inventory=list.reduce((n,p)=>n+(Number.isFinite(Number(p.quantityAvailable))?Number(p.quantityAvailable):0),0);
+ $('pcIntelMetrics').innerHTML=[['Price spread',low!==null?money(low)+'–'+money(high)+'/g':'—'],['Average THC',avgThc!==null?avgThc.toFixed(1)+'%':'—'],['On special',specials.toLocaleString()+' / '+list.length],['Listed units',inventory?inventory.toLocaleString():'Not supplied']].map(x=>'<div><small>'+esc(x[0])+'</small><b>'+esc(x[1])+'</b></div>').join('');
+ const buckets=[['Under $5/g',unit.filter(x=>x<5).length],['$5–10/g',unit.filter(x=>x>=5&&x<10).length],['$10–15/g',unit.filter(x=>x>=10&&x<15).length],['$15+/g',unit.filter(x=>x>=15).length]],max=Math.max(1,...buckets.map(x=>x[1]));
+ $('pcPriceDistribution').innerHTML=unit.length?buckets.map(x=>'<div class="pc-dist-row"><span>'+x[0]+'</span><div class="pc-dist-track"><i style="width:'+Math.round(x[1]/max*100)+'%"></i></div><b>'+x[1]+'</b></div>').join(''):'<p class="pc-muted">Package weights are needed to calculate comparable $/g values.</p>';
+ const terps=new Map();for(const p of list)for(const t of (Array.isArray(p.terpenes)?p.terpenes:[])){const name=typeof t==='string'?t:(t.name||t.terpene||t.title);if(name)terps.set(name,(terps.get(name)||0)+1)}
+ const topTerps=[...terps].sort((a,b)=>b[1]-a[1]).slice(0,5);
+ const effects=new Map();for(const p of list)for(const [name] of Object.entries(p.effects||{}))effects.set(name,(effects.get(name)||0)+1);
+ const topEffects=[...effects].sort((a,b)=>b[1]-a[1]).slice(0,3);
+ $('pcTerpeneSignals').innerHTML=topTerps.length||topEffects.length?[...topTerps.map(x=>['Terpene · '+x[0],x[1]+' listings']),...topEffects.map(x=>['Effect · '+x[0],x[1]+' listings'])].map(x=>'<div class="pc-signal-row"><span>'+esc(x[0])+'</span><b>'+esc(x[1])+'</b></div>').join(''):'<p class="pc-muted">This menu response did not supply terpene or effect attributes. Preroll does not infer chemistry.</p>';
+ const top=groups.slice(0,7),maxShop=Math.max(1,...top.map(x=>x.lowestUnit||0));
+ $('pcRetailerSpread').innerHTML=top.length?top.map(x=>'<div class="pc-spread-row"><span>'+esc(x.name)+'</span><b>'+(x.lowestUnit!==null?money(x.lowestUnit)+'/g':'n/a')+'</b><div class="pc-spread-track"><i style="width:'+Math.max(2,Math.round((x.lowestUnit||0)/maxShop*100))+'%"></i></div></div>').join(''):'<p class="pc-muted">No matched retailer data yet.</p>';
+}
+
 function render(){
  const list=sorted(currentFilters()),groups=storeGroups(list);
- renderMetrics(list,groups);renderStores(groups);renderBars(groups);
+ renderMetrics(list,groups);renderStores(groups);renderBars(groups);renderIntelligence(list,groups);
  $('pcResultCount').textContent=list.length.toLocaleString()+' listings from '+groups.length.toLocaleString()+' matched retailers';
  $('pcExport').disabled=!list.length;
  if(view==='compare'){renderCompare(list);$('pcResultsTitle').textContent='Compare the same product';}
@@ -95,7 +111,7 @@ async function loadMenus(){
   products=Array.isArray(data.products)?data.products:[];snapshot=data;
   $('pcSetup').classList.add('pc-hidden');
   if(data.stale){setStatus('Showing a previous provider snapshot; live refresh did not complete.','warn')}
-  else setStatus('Live menu response received · '+(data.provider||'verified menu source')+' · '+(data.coverage||'Dutchie retailers only'),'live');
+  else setStatus('Live menu snapshot · '+(data.provider||'verified menu source')+' · '+(data.coverage||'Dutchie retailers only')+(data.providerBudget?' · '+data.providerBudget.creditsUsed+'/'+data.providerBudget.monthlySafetyCap+' monthly safety credits':''),'live');
   $('pcUpdated').textContent='Fetched '+new Date(data.fetchedAt||Date.now()).toLocaleString();
   $('pcRefresh').disabled=false;render();
   if(!products.length)setEmpty('No matching live flower products were returned by the supported nearby retailer menus. Try another radius or search term.');
@@ -138,7 +154,7 @@ function locate(){
   setStatus('Location received. Searching within '+$('pcRadius').value+' miles…','live');
   loadMenus();
   if(refreshTimer)clearInterval(refreshTimer);
-  refreshTimer=setInterval(()=>{if(coords&&!document.hidden)loadMenus()},5*60*1000);
+  refreshTimer=setInterval(()=>{if(coords&&!document.hidden)loadMenus()},30*60*1000);
  },error=>{
   const messages={1:'Location permission was denied. Allow location in browser settings and retry.',2:'Your location could not be determined. Check device location services.',3:'Location lookup timed out. Retry when you have a clearer signal.'};
   setStatus(messages[error.code]||'Location could not be determined.','warn');$('pcLocate').disabled=false;
@@ -146,15 +162,15 @@ function locate(){
 }
 function exportCsv(){
  const list=sorted(currentFilters());if(!list.length)return;
- const cols=['productName','brand','retailerName','licenseNumber','address','city','weight','price','pricePerGram','thc','cbd','distanceMiles','quantityAvailable','checkedAt','productUrl'];
+ const cols=['productName','brand','retailerName','licenseNumber','address','city','weight','price','pricePerGram','thc','cbd','totalTerpenes','strainType','onSpecial','specialPrice','quantityAvailable','terpenes','effects','labResultsUrl','distanceMiles','checkedAt','productUrl'];
  const quote=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
- const rows=[cols.join(','),...list.map(p=>cols.map(k=>quote(k==='pricePerGram'?unitPrice(p):p[k])).join(','))];
+ const rows=[cols.join(','),...list.map(p=>cols.map(k=>quote(k==='pricePerGram'?unitPrice(p):(['terpenes','effects'].includes(k)?JSON.stringify(p[k]||{}):p[k]))).join(','))];
  const blob=new Blob([rows.join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
  a.href=url;a.download='preroll-local-flower-prices-'+new Date().toISOString().slice(0,10)+'.csv';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
 }
-function clearFilters(){$('pcQuery').value='';$('pcShopFilter').value='';$('pcMaxPrice').value='';$('pcMinThc').value='';$('pcSort').value='price';render()}
+function clearFilters(){$('pcQuery').value='';$('pcShopFilter').value='';$('pcMaxPrice').value='';$('pcMinThc').value='';$('pcMinTerps').value='';$('pcDealsFilter').value='all';$('pcSort').value='unit';render()}
 $('pcLocate').addEventListener('click',locate);$('pcRefresh').addEventListener('click',loadMenus);$('pcExport').addEventListener('click',exportCsv);$('pcClear').addEventListener('click',clearFilters);
-['pcQuery','pcSort','pcShopFilter','pcMaxPrice','pcMinThc'].forEach(id=>$(id).addEventListener(id==='pcQuery'?'input':'change',render));
+['pcQuery','pcSort','pcShopFilter','pcMaxPrice','pcMinThc','pcMinTerps','pcDealsFilter'].filter(id=>$(id)).forEach(id=>$(id).addEventListener(id==='pcQuery'?'input':'change',render));
 $('pcRadius').addEventListener('change',()=>{if(coords)loadMenus()});
 $('pcViewListings').addEventListener('click',()=>{view='listings';$('pcViewListings').classList.add('active');$('pcViewCompare').classList.remove('active');render()});
 $('pcViewCompare').addEventListener('click',()=>{view='compare';$('pcViewCompare').classList.add('active');$('pcViewListings').classList.remove('active');render()});
