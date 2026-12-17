@@ -707,7 +707,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
   if(APISH_API_KEY){
    const data=await cached(cacheKey,3*60*1000,async()=>{
     const headers={'x-api-key':APISH_API_KEY};
-    const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'10',page:'1'});
+    const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'15',page:'1'});
     searchParams.set('fresh','1');searchParams.set('raw','0');
     const discovery=await fetchApiShJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers,timeoutMs:120000});
     const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
@@ -722,11 +722,10 @@ app.get('/api/market/flower',async(req,res,next)=>{
      const street=normStreet(store.street||String(store.address||'').split(',')[0]),city=normName(store.city),name=normName(store.name);
      return active.some(x=>x.street&&street===x.street&&x.city===city&&x.aliases.some(alias=>alias===name||alias.includes(name)||name.includes(alias)));
     });
-    const verified=candidates.slice(0,10);
+    const verified=candidates.slice(0,15);
     const menus=await Promise.all(verified.map(store=>cached('apish-menu:'+String(store.slug),23*60*60*1000+55*60*1000,async()=>{
-     const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec'});
-     if(query)menuParams.set('q',query);
-     return fetchJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers,timeoutMs:120000});
+     const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec',fresh:'1',raw:'0'});
+     return fetchApiShJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers,timeoutMs:120000});
     })));
     const checkedAt=new Date().toISOString(),products=[];
     verified.forEach((store,index)=>{
@@ -764,6 +763,8 @@ app.get('/api/market/flower',async(req,res,next)=>{
         address:String(store.street||store.address||license?.address||'').slice(0,180),
         city:String(store.city||license?.city||'').slice(0,100),licenseNumber:license?.licenseNumber||'',
         distanceMiles:store.distance_miles!==null&&store.distance_miles!==undefined&&Number.isFinite(Number(store.distance_miles))?Number(store.distance_miles):null,
+        retailerLatitude:Number(store.latitude??store.lat??store.location?.latitude)||null,
+        retailerLongitude:Number(store.longitude??store.lng??store.lon??store.location?.longitude)||null,
         checkedAt:menu.fetched_at||checkedAt,quantityAvailable:option.quantity_available!==null&&option.quantity_available!==undefined&&Number.isFinite(Number(option.quantity_available))?Number(option.quantity_available):null
        });
       }
