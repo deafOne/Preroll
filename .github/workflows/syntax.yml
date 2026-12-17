@@ -83,7 +83,7 @@ jobs:
             let page, html = '';
             for (let attempt = 0; attempt < 18; attempt++) {
               try {
-                page = await fetch('https://preroll.org/strains/', { signal: AbortSignal.timeout(15000), cache: 'no-store' });
+                page = await fetch('https://preroll-org-frontend.onrender.com/strains/', { signal: AbortSignal.timeout(15000), cache: 'no-store' });
                 html = await page.text();
                 if (page.ok && html.includes('strainModal') && html.includes('strains.js?v=12')) break;
               } catch {}
