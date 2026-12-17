@@ -78,6 +78,12 @@ async function loadMenus(){
   const response=await fetch(API+'/api/market/flower?'+params.toString(),{cache:'no-store',signal:AbortSignal.timeout(90000)});
   const data=await response.json();
   if(!response.ok){
+   if(data.code==='MENU_PROVIDER_AUTH_FAILED'){
+    $('pcSetup').classList.remove('pc-hidden');
+    setStatus('Menu provider rejected the saved API key. Live prices are paused until the key is refreshed.','warn');
+    setEmpty('The live menu provider returned an authentication error. Replace the APISH_API_KEY value in the primary Render API service with a valid active free-tier key. No sample prices are shown.');
+    return;
+   }
    if(data.code==='MENU_PROVIDER_NOT_CONFIGURED'){
     products=[];snapshot=null;render();$('pcSetup').classList.remove('pc-hidden');
     setStatus('Live product pricing is not connected yet. OCM license data is separate from product menu prices.','warn');
