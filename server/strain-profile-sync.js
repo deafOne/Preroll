@@ -382,6 +382,18 @@ async function saveProfile(name, key, catalogItem) {
       WHERE status='pending' AND NOT (name_key = ANY($1::text[]))
     `, [providerKeys]);
 
+    // Revalidate records previously marked complete under the older, weaker rules.
+    await pool.query(`
+      UPDATE strain_profile_lookup l
+      SET status='partial',attempted_at=NULL,last_error='Rechecking against full publication requirements.',
+          updated_at=now()
+      FROM strain_profiles p
+      WHERE p.name_key=l.name_key AND l.status='complete'
+        AND (p.thc IS NULL OR p.cbd IS NULL OR p.terpenes IS NULL
+          OR p.description IS NULL OR p.image_url IS NULL OR p.image_page_url IS NULL
+          OR p.image_license IS NULL OR p.source_url IS NULL)
+    `);
+
     const batch = await pool.query(`
       SELECT name_key,strain_name
       FROM strain_profile_lookup
