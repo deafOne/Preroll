@@ -401,18 +401,41 @@ async function readBackupStrainCatalog(q,limit){
 }
 let strainProfileTableReady;
 async function ensureStrainProfileTable(){
- if(!pool)return;
+ if(!pool)throw new Error('Strain database is unavailable.');
  if(!strainProfileTableReady){
   strainProfileTableReady=pool.query(`
    CREATE TABLE IF NOT EXISTS strain_profiles(
-    name_key TEXT PRIMARY KEY,
-    strain_name VARCHAR(180) NOT NULL,
-    thc JSONB,terpenes JSONB,cbd JSONB,
+    name_key TEXT PRIMARY KEY,strain_name VARCHAR(180) NOT NULL,
+    thc JSONB,terpenes JSONB,cbd JSONB,description TEXT,image_url TEXT,
+    image_page_url TEXT,image_artist TEXT,image_license TEXT,image_alt TEXT,
+    genetics JSONB,breeder TEXT,effects JSONB,flavor JSONB,aroma JSONB,
+    flowering JSONB,yield JSONB,additional_fields JSONB,
     source_url TEXT,source VARCHAR(40) NOT NULL DEFAULT 'StrainAPI',
-    source_updated_at TIMESTAMPTZ,
-    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    source_updated_at TIMESTAMPTZ,fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
    )
-  `).then(()=>pool.query('CREATE INDEX IF NOT EXISTS idx_strain_profiles_name ON strain_profiles(strain_name)'))
+  `).then(()=>pool.query(`
+   ALTER TABLE strain_profiles
+    ADD COLUMN IF NOT EXISTS description TEXT,
+    ADD COLUMN IF NOT EXISTS image_url TEXT,
+    ADD COLUMN IF NOT EXISTS image_page_url TEXT,
+    ADD COLUMN IF NOT EXISTS image_artist TEXT,
+    ADD COLUMN IF NOT EXISTS image_license TEXT,
+    ADD COLUMN IF NOT EXISTS image_alt TEXT,
+    ADD COLUMN IF NOT EXISTS genetics JSONB,
+    ADD COLUMN IF NOT EXISTS breeder TEXT,
+    ADD COLUMN IF NOT EXISTS effects JSONB,
+    ADD COLUMN IF NOT EXISTS flavor JSONB,
+    ADD COLUMN IF NOT EXISTS aroma JSONB,
+    ADD COLUMN IF NOT EXISTS flowering JSONB,
+    ADD COLUMN IF NOT EXISTS yield JSONB,
+    ADD COLUMN IF NOT EXISTS additional_fields JSONB
+  `)).then(()=>pool.query(`
+   CREATE TABLE IF NOT EXISTS strain_profile_lookup(
+    name_key TEXT PRIMARY KEY,strain_name VARCHAR(180) NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    attempted_at TIMESTAMPTZ,last_error TEXT,updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+   )
+  `)).then(()=>pool.query('CREATE INDEX IF NOT EXISTS idx_strain_profiles_name ON strain_profiles(strain_name)'))
    .catch(error=>{strainProfileTableReady=null;throw error});
  }
  await strainProfileTableReady;
@@ -484,6 +507,64 @@ app.get('/api/strains',async(req,res,next)=>{
   return res.json(readStaticStrainCatalog(q,limit));
  }
 });
+// Public strain directory: only records passing every required field and photo check are returned.
+app.get('/api/strains/published',async(req,res)=>{
+ if(!pool)return res.status(503).json({error:'Verified strain publication requires the live database.'});
+ const limit=Math.min(100,Math.max(1,Number.parseInt(req.query.limit,10)||24));
+ const offset=Math.max(0,Number.parseInt(req.query.offset,10)||0);
+ try{
+  await ensureStrainProfileTable();
+  const publishedWhere=`
+   l.status='complete' AND p.thc IS NOT NULL AND p.cbd IS NOT NULL
+   AND p.terpenes IS NOT NULL AND p.description IS NOT NULL AND length(trim(p.description))>=20
+   AND p.image_url IS NOT NULL AND p.image_page_url IS NOT NULL
+   AND p.image_license IS NOT NULL AND p.source_url IS NOT NULL
+  `;
+  const [countResult,rowsResult,queueResult]=await Promise.all([
+   pool.query(`SELECT COUNT(DISTINCT lower(s.name))::int AS count
+    FROM strains s JOIN strain_profile_lookup l ON lower(l.strain_name)=lower(s.name)
+    JOIN strain_profiles p ON p.name_key=l.name_key WHERE ${publishedWhere}`),
+   pool.query(`SELECT DISTINCT ON (lower(s.name))
+     s.slug AS id,s.name,s.type,s.source,
+     p.thc,p.cbd,p.terpenes,p.description,p.image_url,p.image_page_url,
+     p.image_artist,p.image_license,p.image_alt,p.genetics,p.breeder,p.effects,
+     p.flavor,p.aroma,p.flowering,p.yield,p.additional_fields,
+     p.source_url,p.source AS profile_source,p.source_updated_at,p.fetched_at
+    FROM strains s JOIN strain_profile_lookup l ON lower(l.strain_name)=lower(s.name)
+    JOIN strain_profiles p ON p.name_key=l.name_key
+    WHERE ${publishedWhere}
+    ORDER BY lower(s.name),s.source
+    LIMIT $1 OFFSET $2`,[limit,offset]),
+   pool.query(`SELECT COUNT(*)::int AS total,
+     COUNT(*) FILTER (WHERE status='complete')::int AS complete,
+     COUNT(*) FILTER (WHERE status='partial')::int AS partial,
+     COUNT(*) FILTER (WHERE status='not_found')::int AS not_found,
+     COUNT(*) FILTER (WHERE status='pending' OR status='error')::int AS pending
+    FROM strain_profile_lookup`)
+  ]);
+  const total=countResult.rows[0].count;
+  const strains=rowsResult.rows.map(row=>({
+   id:row.id,name:row.name,type:row.type,source:row.source,
+   profile:{
+    name:row.name,description:row.description,thc:row.thc,cbd:row.cbd,
+    terpenes:row.terpenes,imageUrl:row.image_url,imagePageUrl:row.image_page_url,
+    imageArtist:row.image_artist,imageLicense:row.image_license,imageAlt:row.image_alt,
+    genetics:row.genetics,breeder:row.breeder,effects:row.effects,flavor:row.flavor,
+    aroma:row.aroma,flowering:row.flowering,yield:row.yield,
+    additionalFields:row.additional_fields||{},sourceUrl:row.source_url,
+    provider:row.profile_source,updatedAt:row.source_updated_at||row.fetched_at,
+    fetchedAt:row.fetched_at
+   }
+  }));
+  res.setHeader('Cache-Control','no-store');
+  res.json({strains,total,limit,offset,hasMore:offset+strains.length<total,
+   coverage:{published:total,queue:queueResult.rows[0]}});
+ }catch(error){
+  console.error('Published strain catalog unavailable:',error.message);
+  res.status(503).json({error:'The verified strain directory is temporarily unavailable.'});
+ }
+});
+
 // Verified strain profile enrichment. Resolve the provider's own slug by exact name,
 // because the public catalog IDs belong to different source systems.
 function plainText(v=''){
