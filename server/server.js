@@ -822,7 +822,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
     if(!license)continue;
     const id=String(retailer.dispensary_id||'');
     if(!id)continue;
-    verifiedRetailers.set(id,{name:retailer.dispensary_name||license.name,address:retailer.physical_address||license.address,city:retailer.city||license.city,licenseNumber:license.licenseNumber,lat:Number(retailer.latitude),lng:Number(retailer.longitude)});
+    verifiedRetailers.set(id,{name:retailer.dispensary_name||license.name,address:retailer.physical_address||license.address,city:retailer.city||license.city,licenseNumber:license.licenseNumber,lat:retailer.latitude!==null&&retailer.latitude!==undefined&&Number.isFinite(Number(retailer.latitude))?Number(retailer.latitude):null,lng:retailer.longitude!==null&&retailer.longitude!==undefined&&Number.isFinite(Number(retailer.longitude))?Number(retailer.longitude):null});
    }
    const checkedAt=new Date().toISOString(),products=[];
    for(const group of productData.data||[]){
