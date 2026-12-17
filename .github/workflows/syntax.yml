@@ -79,10 +79,18 @@ jobs:
                 p.imageLicense && p.sourceUrl;
               if (!complete) throw new Error('Incomplete strain escaped publication gate: ' + row.name);
             }
-            const page = await fetch('https://preroll.org/strains/', { signal: AbortSignal.timeout(20000) });
-            const html = await page.text();
-            if (!page.ok || !html.includes('strainModal') || !html.includes('strains.js?v=12')) {
-              throw new Error('Strain library overlay is not deployed.');
+            const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+            let page, html = '';
+            for (let attempt = 0; attempt < 18; attempt++) {
+              try {
+                page = await fetch('https://preroll.org/strains/', { signal: AbortSignal.timeout(15000), cache: 'no-store' });
+                html = await page.text();
+                if (page.ok && html.includes('strainModal') && html.includes('strains.js?v=12')) break;
+              } catch {}
+              await wait(5000);
+            }
+            if (!page?.ok || !html.includes('strainModal') || !html.includes('strains.js?v=12')) {
+              throw new Error('Strain library overlay did not become available after deployment polling.');
             }
             console.log('Verified strain gate passed:', data.strains.length, 'published records; queue:', JSON.stringify(data.coverage.queue));
           })().catch(error => { console.error(error); process.exit(1); });
