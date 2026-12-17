@@ -136,8 +136,8 @@ async function fetchApiShJson(url,options={}){
    else if(response.status===429||response.status===503)e.code='MENU_PROVIDER_THROTTLED';
    throw e;
   }
-  const actual=Number(data.credits_used||response.headers.get('x-credits-used')||1);
-  if(Number.isFinite(actual)&&actual>1&&pool)await pool.query("UPDATE market_provider_credit_usage SET credits_used=credits_used+$2-1,updated_at=now() WHERE provider='api.sh' AND month_start=$1 AND credits_used+$2-1<=900",[reservation.month,actual]).catch(()=>{});
+  // API.SH documents these two Dutchie read endpoints at one credit per request.
+  // Reserve exactly one credit before each upstream request; the 100-credit buffer remains untouched.
   return data;
  }catch(error){
   // Unknown network outcomes remain reserved: this avoids exceeding the free credit cap if the upstream completed the call before the connection failed.
