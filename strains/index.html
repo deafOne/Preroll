@@ -16,14 +16,15 @@
 <button class="menu-btn" id="menuBtn" aria-label="Open menu">☰</button>
 <nav id="nav"><a href="../index.html">Home</a><a href="../news/index.html">News</a><a href="../index.html#market">NY Market</a><a href="../index.html#community">Community</a><a href="index.html" aria-current="page">Strains</a><a href="../guides/index.html">Guides</a><a href="../dr-terpenstein/index.html">Dr. Terpenstein</a><a href="../calculators/index.html">Calculators</a><a href="../forum/index.html">Forum</a></nav></div></header>
 <main class="container">
-<section class="hero compact"><p class="eyebrow">STRAIN LIBRARY</p><h1>Search the catalog.</h1><p class="lede">A unified index of public strain names sourced from Leafly and Weedmaps. Chemistry, effects and potency are not inferred when the source record does not provide verified data.</p>
+<section class="hero compact"><p class="eyebrow">STRAIN LIBRARY</p><h1>Search the catalog.</h1><p class="lede">Only fully reviewed strain profiles are published. Each listing includes sourced cannabinoid and terpene data, a strain-matched photograph, and links to its references.</p>
 <div class="search-row"><input id="strainSearch" type="search" placeholder="Search strain name…" autocomplete="off"><select id="typeFilter"><option value="all">All types</option><option value="Indica">Indica</option><option value="Sativa">Sativa</option><option value="Hybrid">Hybrid</option><option value="Unknown">Unknown</option></select><select id="sourceFilter"><option value="all">All sources</option><option value="leafly">Leafly</option><option value="weedmaps">Weedmaps</option><option value="herbistry420">Herbistry420</option></select></div>
 <div class="live-stamp"><span class="live-dot"></span><span id="status">Loading live strain catalog…</span></div></section>
-<section class="section"><div class="section-head"><div><p class="eyebrow">CATALOG</p><h2 id="resultTitle">Strains</h2></div><span class="muted" id="resultCount"></span></div><div id="strainGrid" class="cards-grid"><p class="muted">Loading…</p></div><div class="row center" id="pager"></div></section>
+<section class="section"><div class="section-head"><div><p class="eyebrow">CATALOG</p><h2 id="resultTitle">Strains</h2></div><span class="muted" id="resultCount"></span></div><div id="strainGrid" class="cards-grid"><p class="muted">Loading verified strain profiles…</p></div><div class="row center" id="pager"></div></section>
 </main>
+<div id="strainModal" class="strain-modal" hidden aria-hidden="true"><section class="strain-modal-panel" role="dialog" aria-modal="true" aria-labelledby="strainModalTitle" tabindex="-1"><button type="button" class="strain-modal-close" id="strainModalClose" aria-label="Close strain details">×</button><div id="strainModalBody"></div></section></div>
 <footer class="site-footer"><div class="container"><p>© <span id="year"></span> Preroll.org · 21+ · Educational information.</p></div></footer>
 <script>window.PREROLL_CONFIG=window.PREROLL_CONFIG||{API_URL:"https://preroll-api.onrender.com"};</script>
-<script src="../age-gate.js?v=6"></script><script src="../config.js?v=5"></script><script src="../assets/commons-media.js?v=1"></script><script src="strains.js?v=11"></script>
+<script src="../age-gate.js?v=6"></script><script src="../config.js?v=5"></script><script src="../assets/commons-media.js?v=1"></script><script src="strains.js?v=12"></script>
 <script src="../terpenstein-widget.js?v=11" defer></script>
 <script src="../data-visuals.js?v=3" defer></script>
 </body></html>
