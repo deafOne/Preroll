@@ -229,15 +229,15 @@ function recordName(item) {
 }
 function recordFrom(payload) {
   const rows = rowsFrom(payload);
-  if (rows.length) return rows[0];
-  if (!payload || typeof payload !== 'object') return payload || {};
+  if (rows.length && (recordName(rows[0]) || rows[0].slug || rows[0].id)) return rows[0];
+  if (!payload || typeof payload !== 'object') return rows[0] || payload || {};
   for (const key of ['strain','post','record','item','data','result']) {
     if (payload[key] && typeof payload[key] === 'object') {
       const nested = recordFrom(payload[key]);
       if (nested && (recordName(nested) || nested.slug || nested.id)) return nested;
     }
   }
-  return payload;
+  return rows[0] || payload;
 }
 function safeUrl(value) {
   try { const url = new URL(String(value || '')); return ['http:','https:'].includes(url.protocol) ? url.href : ''; }
