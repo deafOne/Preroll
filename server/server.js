@@ -855,7 +855,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
   console.error('Flower menu comparison failed:',error.message);
   if(savedSnapshot){
    res.setHeader('Cache-Control','private, max-age=120');
-   return res.json({...savedSnapshot.payload,stale:true,cacheState:'stale-fallback',fetchedAt:savedSnapshot.fetchedAt,warning:'Provider refresh was unavailable; showing the last verified retailer menu snapshot.'});
+   return res.json({...savedSnapshot.payload,stale:true,cacheState:'stale-fallback',checkedAt:savedSnapshot.fetchedAt,warning:'Provider refresh was unavailable; showing the last verified retailer menu snapshot.'});
   }
   const code=error.code||(/HTTP 401|HTTP 403/.test(error.message)?'MENU_PROVIDER_AUTH_FAILED':'MENU_PROVIDER_UNAVAILABLE');
   const status=code==='MENU_PROVIDER_BUDGET_REACHED'||code==='MENU_PROVIDER_CREDITS_EXHAUSTED'?429:code==='MENU_PROVIDER_AUTH_FAILED'?503:502;
