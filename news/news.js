@@ -6,6 +6,16 @@ const esc=s=>String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const fmt=d=>{const x=new Date(d);return Number.isNaN(x.getTime())?'Date unavailable':x.toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})};
 let articles=[],stale=false,busy=false;
 function validArticle(a){try{return a&&a.title&&a.source&&a.publishedAt&&new URL(a.url).protocol==='https:'}catch{return false}}
+function renderPublishers(publishers=[]){
+ const root=$('#publisherViz');if(!root)return;
+ const rows=Array.isArray(publishers)?publishers:[];
+ const live=rows.filter(p=>p.live).length;
+ $('#publisherLiveCount').textContent=live+' / '+rows.length;
+ root.innerHTML=rows.map(p=>{
+  const count=Number(p.storyCount)||0,liveNow=!!p.live;
+  return "<a class='publisher-tile"+(liveNow?" is-live":" is-offline")+"' href='"+esc(p.url)+"' target='_blank' rel='noopener noreferrer' title='Visit "+esc(p.name)+"'><span class='publisher-tile-top'><b>"+esc(p.name)+"</b><i class='publisher-state'>"+(liveNow?"FEED LIVE":"FEED OFFLINE")+"</i></span><span class='publisher-focus'>"+esc(p.focus)+"</span><span class='publisher-meter'><i style='width:"+Math.max(0,Math.min(100,count/Math.max(1,...rows.map(x=>Number(x.storyCount)||0))*100))+"%'></i></span><span class='publisher-tile-foot'><small>"+esc(p.tier)+"</small><strong>"+count+" "+(count===1?"story":"stories")+"</strong></span></a>";
+ }).join('')||"<p class='news-empty'>Publisher status will appear when the news service responds.</p>";
+}
 function render(){
  const q=($('#newsSearch').value||'').trim().toLowerCase(),source=$('#sourceFilter').value;
  const list=articles.filter(a=>(!source||a.source===source)&&(!q||[a.title,a.description,a.source].join(' ').toLowerCase().includes(q)));
@@ -24,7 +34,7 @@ async function load(){
   const r=await fetch(API+'/api/news?latest=18',{cache:'no-store',signal:AbortSignal.timeout(15000)});
   const d=await r.json();if(!r.ok)throw Error(d.error||'Publisher feeds unavailable');
   articles=(Array.isArray(d.articles)?d.articles:[]).filter(validArticle);
-  stale=!!d.stale;populateSources();render();
+  stale=!!d.stale;populateSources();renderPublishers(d.publishers||[]);render();
   $('#newsStatus').textContent=(stale?'Last verified snapshot · ':'Updated ')+new Date(d.updatedAt||Date.now()).toLocaleTimeString();
   const notice=$('#newsNotice');notice.hidden=!stale;notice.textContent=stale?'Live publishers could not be reached. These are the last verified stories; original publication dates remain visible.':'';
   if(!articles.length)$('#newsStatus').textContent='No current, verified stories returned';
