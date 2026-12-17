@@ -200,10 +200,10 @@ async function getCannabisNews(){
   {url:'https://cannabisindustryjournal.com/feed/',source:'Cannabis Industry Journal',focus:'Operations & technology',tier:'Trade publication'},
   {url:'https://mjbizdaily.com/feed/',source:'MJBizDaily',focus:'Business & markets',tier:'Industry newsroom'},
   {url:'https://cannabis.ny.gov/news.xml',source:'New York Office of Cannabis Management',focus:'Official New York notices',tier:'Primary government source'},
-  {url:'https://www.cannabisbusinesstimes.com/feed/',source:'Cannabis Business Times',focus:'Cultivation & licensed business',tier:'Trade publication'},
+  {url:'https://cannabisbusinesstimes.com/rss',source:'Cannabis Business Times',focus:'Cultivation & licensed business',tier:'Trade publication'},
   {url:'https://ganjapreneur.com/feed/',source:'Ganjapreneur',focus:'Business & policy',tier:'Cannabis business journal'},
   {url:'https://hempindustrydaily.com/feed/',source:'Hemp Industry Daily',focus:'Hemp & cannabinoid regulation',tier:'Industry newsroom'},
-  {url:'https://norml.org/blog/feed/',source:'NORML',focus:'Law reform & legal updates',tier:'Policy organization'},
+  {url:'https://blog.norml.org/feed/',source:'NORML',focus:'Law reform & legal updates',tier:'Policy organization'},
   {url:'https://cannabisnow.com/feed/',source:'Cannabis Now',focus:'Culture & industry',tier:'Cannabis publication'}
  ];
  const results=await Promise.allSettled(feeds.map(feed=>parseRssFeed(feed.url,feed.source)));
