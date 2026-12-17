@@ -167,8 +167,9 @@ async function loadMarketOverview(){
   const licenseTotal=Number(c.retailLicenses)||0,active=Number(c.activeRetailLicenses)||0,notOperational=Number(c.licensedNotOperational)||0,other=Math.max(0,licenseTotal-active-notOperational);
   const rows=[['Active / operational',active],['Other / non-active',notOperational],['Other / unconfirmed',other]];
   breakdown.innerHTML=rows.map(x=>'<div class="pc-license-row"><span>'+esc(x[0])+'</span><div class="pc-license-track"><i style="width:'+Math.max(0,Math.min(100,licenseTotal?x[1]/licenseTotal*100:0))+'%"></i></div><b>'+fmt(x[1])+'</b></div>').join('');
-  const sourceRows=[['OCM licenses',s.ocm],['Flower menus',s.prices],['Strain catalog',s.strains],['News feed',s.news]];
-  sources.innerHTML=sourceRows.map(([label,item])=>{const status=String(item?.status||'unavailable').replaceAll('_',' '),good=['live','database','database fallback','static fallback'].includes(status),warn=status==='stale'||status==='provider configured';return '<div class="pc-source"><span>'+esc(label)+'</span><b class="'+(good?'ok':warn?'':'off')+'">'+esc(status)+'</b></div>'}).join('');
+  const budget=s.prices?.budget;
+  const sourceRows=[['OCM licenses',s.ocm],['Flower menus',s.prices],['Strain catalog',s.strains],['News feed',s.news],['API.SH monthly budget',budget?{status:fmt(budget.creditsUsed)+' / '+fmt(budget.monthlySafetyCap)+' reserved'}:{status:'unavailable'}]];
+  sources.innerHTML=sourceRows.map(([label,item])=>{const status=String(item?.status||'unavailable').replaceAll('_',' '),good=['live','database','database fallback','static fallback'].includes(status),warn=status==='stale'||status==='provider configured'||status.includes('reserved');return '<div class="pc-source"><span>'+esc(label)+'</span><b class="'+(good?'ok':warn?'':'off')+'">'+esc(status)+'</b></div>'}).join('');
   const menuStatus=s.prices?.status||'unavailable',hasMenu=menuStatus==='live';
   state.textContent=hasMenu?'Market overview updated. Menu source reports live availability; use location below to query nearby listings.':'Official market data loaded. Live product pricing is '+(menuStatus==='provider_configured'?'configured but not yet confirmed with a live menu response':'currently unavailable')+'.';
   state.className='pc-overview-state '+(hasMenu?'ok':'warn');
