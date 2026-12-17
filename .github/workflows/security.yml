@@ -31,7 +31,7 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
       - name: Check server JavaScript syntax
-        run: node --check server.js && node --check strain-sync.js && node --check strain-profile-sync.js
+        run: node --check server.js && node --check terpenstein-engine.js && node --check strain-sync.js && node --check strain-profile-sync.js
 
   codeql:
     name: CodeQL JavaScript security analysis
