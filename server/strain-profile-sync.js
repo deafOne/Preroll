@@ -393,6 +393,22 @@ async function saveProfile(name, key, catalogItem) {
     await pool.query("UPDATE strain_profile_lookup SET status='pending' WHERE status='processing'");
     await seedQueue();
 
+    // Legacy "complete" flags predate the photo/description/CBD publication gate.
+    await pool.query(`
+      UPDATE strain_profile_lookup l
+      SET status='partial',attempted_at=NULL,last_error='Rechecking against full publication requirements.',
+          updated_at=now()
+      WHERE l.status='complete'
+        AND NOT EXISTS (
+          SELECT 1 FROM strain_profiles p
+          WHERE p.name_key=l.name_key
+            AND p.thc IS NOT NULL AND p.cbd IS NOT NULL AND p.terpenes IS NOT NULL
+            AND p.description IS NOT NULL AND length(trim(p.description))>=20
+            AND p.image_url IS NOT NULL AND p.image_page_url IS NOT NULL
+            AND p.image_license IS NOT NULL AND p.source_url IS NOT NULL
+        )
+    `);
+
     // Earlier "not_found" rows came from a bulk-index comparison, not an individual search.
     // Requeue those once so every catalog name receives its own exact-name search request.
     await pool.query(`
