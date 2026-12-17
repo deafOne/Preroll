@@ -510,7 +510,7 @@ app.get('/api/strains',async(req,res,next)=>{
 // Public strain directory: only records passing every required field and photo check are returned.
 app.get('/api/strains/published',async(req,res)=>{
  if(!pool)return res.status(503).json({error:'Verified strain publication requires the live database.'});
- const limit=Math.min(100,Math.max(1,Number.parseInt(req.query.limit,10)||24));
+ const limit=Math.min(20000,Math.max(1,Number.parseInt(req.query.limit,10)||24));
  const offset=Math.max(0,Number.parseInt(req.query.offset,10)||0);
  try{
   await ensureStrainProfileTable();
