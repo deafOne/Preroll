@@ -362,62 +362,52 @@ async function saveProfile(name, key, catalogItem) {
     await pool.query("UPDATE strain_profile_lookup SET status='pending' WHERE status='processing'");
     await seedQueue();
 
-    // Load the documented public collection once, then match locally. This avoids
-    // thousands of repeated search requests for names the provider does not publish.
-    const providerCatalog = await loadProviderCatalog();
-    const providerKeys = [...providerCatalog.keys()];
-
-    // Exact-name matches that were previously unmatched are eligible for a fresh individual lookup.
-    await pool.query(
-      "UPDATE strain_profile_lookup SET status='pending',attempted_at=NULL,last_error=NULL,updated_at=now() WHERE status='not_found' AND name_key=ANY($1::text[])",
-      [providerKeys]
-    );
-    // Names absent from the provider index remain quarantined; they are never public.
-    const unmatched = await pool.query(`
-      UPDATE strain_profile_lookup
-      SET status='not_found',
-          attempted_at=now(),
-          last_error='No exact-name record in the current public StrainAPI catalog.',
-          updated_at=now()
-      WHERE status='pending' AND NOT (name_key = ANY($1::text[]))
-    `, [providerKeys]);
-
-    // Revalidate records previously marked complete under the older, weaker rules.
+    // Earlier "not_found" rows came from a bulk-index comparison, not an individual search.
+    // Requeue those once so every catalog name receives its own exact-name search request.
     await pool.query(`
-      UPDATE strain_profile_lookup l
-      SET status='partial',attempted_at=NULL,last_error='Rechecking against full publication requirements.',
-          updated_at=now()
-      FROM strain_profiles p
-      WHERE p.name_key=l.name_key AND l.status='complete'
-        AND (p.thc IS NULL OR p.cbd IS NULL OR p.terpenes IS NULL
-          OR p.description IS NULL OR p.image_url IS NULL OR p.image_page_url IS NULL
-          OR p.image_license IS NULL OR p.source_url IS NULL)
+      UPDATE strain_profile_lookup
+      SET status='pending',attempted_at=NULL,last_error=NULL,updated_at=now()
+      WHERE status='not_found'
+        AND last_error LIKE 'No exact-name record in the current public StrainAPI catalog.%'
     `);
 
     const batch = await pool.query(`
       SELECT name_key,strain_name
       FROM strain_profile_lookup
-      WHERE name_key = ANY($1::text[])
-        AND (
-          status='pending'
-          OR (status='error' AND (attempted_at IS NULL OR attempted_at < now() - interval '6 hours'))
-          OR (status='partial' AND (attempted_at IS NULL OR attempted_at < now() - interval '7 days'))
-        )
-      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'error' THEN 1 ELSE 2 END, strain_name
-      LIMIT $2
-    `, [providerKeys, BATCH_SIZE]);
+      WHERE status='pending'
+        OR (status='error' AND (attempted_at IS NULL OR attempted_at < now() - interval '6 hours'))
+        OR (status='not_found' AND (attempted_at IS NULL OR attempted_at < now() - interval '30 days'))
+        OR (status='partial' AND (attempted_at IS NULL OR attempted_at < now() - interval '7 days'))
+      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'error' THEN 1 WHEN 'partial' THEN 2 ELSE 3 END,
+        strain_name
+      LIMIT $1
+    `, [BATCH_SIZE]);
 
-    let complete = 0, partial = 0, errors = 0;
+    let complete = 0, partial = 0, errors = 0, matched = 0, searched = 0;
     for (const row of batch.rows) {
-      const item = providerCatalog.get(row.name_key);
-      if (!item) continue;
-
       try {
+        // One individual search per strain; accept only an exact normalized name match.
+        const searchResult = await fetchJson(API + '/search?q=' + encodeURIComponent(row.strain_name));
+        searched++;
+        const candidates = rowsFrom(searchResult.payload);
+        const item = candidates.find(candidate =>
+          normalizeName(candidate.name || candidate.display_title || candidate.title) === row.name_key &&
+          Boolean(candidate.slug)
+        );
+        if (!item) {
+          await pool.query(
+            "UPDATE strain_profile_lookup SET status='not_found',attempted_at=now(),last_error='No exact-name result from individual StrainAPI search.',updated_at=now() WHERE name_key=$1",
+            [row.name_key]
+          );
+          continue;
+        }
+
+        matched++;
         const fields = await saveProfile(row.strain_name, row.name_key, item);
         const status = fields.complete ? 'complete' : 'partial';
         await pool.query(
-          'UPDATE strain_profile_lookup SET status=$2,attempted_at=now(),last_error=NULL,updated_at=now() WHERE name_key=$1',
-          [row.name_key, status]
+          'UPDATE strain_profile_lookup SET status=$2,attempted_at=now(),last_error=$3,updated_at=now() WHERE name_key=$1',
+          [row.name_key, status, fields.complete ? null : 'Missing required publication fields: ' + fields.missing.join(', ')]
         );
         if (status === 'complete') complete++;
         else {
@@ -448,8 +438,8 @@ async function saveProfile(name, key, catalogItem) {
 
     console.log(JSON.stringify({
       event: 'strain_profile_sync_complete',
-      providerRecords: providerCatalog.size,
-      unmatchedMarked: unmatched.rowCount,
+      individualSearches: searched,
+      exactMatches: matched,
       queueTotal: total.rows[0].count,
       completeProfiles: completeProfiles.rows[0].count,
       processedThisRun: batch.rows.length,
