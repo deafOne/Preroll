@@ -73,7 +73,7 @@ async function fetchJson(url) {
       Accept: 'application/json',
       'User-Agent': 'Preroll.org strain profile catalog (+https://preroll.org)'
     },
-    signal: AbortSignal.timeout(120000)
+    signal: AbortSignal.timeout(30000)
   });
 
   if (response.status === 403 || response.status === 406) {
@@ -211,11 +211,33 @@ async function seedQueue() {
 }
 
 function plainText(value='') {
+  if (value && typeof value === 'object') value = value.rendered || value.text || value.value || '';
   return String(value || '').replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
     .replace(/&#x27;/gi, "'").replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
-    .replace(/\\s+/g, ' ').trim();
+    .replace(/\s+/g, ' ').trim();
+}
+function recordName(item) {
+  const direct = first(item, ['name','display_title']);
+  if (typeof direct === 'string') return direct.trim();
+  if (direct && typeof direct === 'object') return String(direct.rendered || direct.value || '').trim();
+  const title = item && item.title;
+  if (typeof title === 'string') return title.trim();
+  if (title && typeof title === 'object') return String(title.rendered || title.raw || '').trim();
+  return '';
+}
+function recordFrom(payload) {
+  const rows = rowsFrom(payload);
+  if (rows.length) return rows[0];
+  if (!payload || typeof payload !== 'object') return payload || {};
+  for (const key of ['strain','post','record','item','data','result']) {
+    if (payload[key] && typeof payload[key] === 'object') {
+      const nested = recordFrom(payload[key]);
+      if (nested && (recordName(nested) || nested.slug || nested.id)) return nested;
+    }
+  }
+  return payload;
 }
 function safeUrl(value) {
   try { const url = new URL(String(value || '')); return ['http:','https:'].includes(url.protocol) ? url.href : ''; }
@@ -252,21 +274,30 @@ async function imageIsReachable(url) {
   lastRequestAt = Date.now();
   try {
     const response = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
-    return response.ok && /^image\\//i.test(response.headers.get('content-type') || '');
+    return response.ok && /^image\//i.test(response.headers.get('content-type') || '');
   } catch { return false; }
 }
 async function saveProfile(name, key, catalogItem) {
   // Fetch each exact strain's individual record; never publish from an index row alone.
-  const detailResult = await fetchJson(API + '/strains/' + encodeURIComponent(catalogItem.slug));
-  const item = rowsFrom(detailResult.payload)[0] || detailResult.payload;
-  const returnedName = String(first(item, ['name','display_title','title']) || '').trim();
+  const detailSlug = String(catalogItem.slug || catalogItem.id || '');
+  if (!detailSlug) throw new Error('The exact-name search result did not include a profile identifier.');
+  let detailResult = await fetchJson(API + '/strains/' + encodeURIComponent(detailSlug));
+  let item = recordFrom(detailResult.payload);
+  let returnedName = recordName(item);
+  if (normalizeName(returnedName) !== key && catalogItem.id && String(catalogItem.id) !== detailSlug) {
+    detailResult = await fetchJson(API + '/strains/' + encodeURIComponent(catalogItem.id));
+    item = recordFrom(detailResult.payload);
+    returnedName = recordName(item);
+  }
   if (normalizeName(returnedName) !== key) throw new Error('Exact-name profile verification failed.');
 
   const thc = first(item, ['thc','thc_content','thc_range','total_thc','thc_percent','thc_percentage']);
   const cbd = first(item, ['cbd','cbd_content','cbd_range','total_cbd','cbd_percent','cbd_percentage']);
   const terpenes = first(item, ['terpenes','dominant_terpenes','primary_terpenes','terpene_profile','terpeneProfile']);
   const description = plainText(first(item, ['description','excerpt','content','summary']) || '').slice(0,5000);
-  const sourceUrl = safeUrl(first(item, ['url','link','permalink'])) || safeUrl(catalogItem.link);
+  const sourceUrl = safeUrl(first(item, ['url','link','permalink'])) ||
+    safeUrl(catalogItem.url || catalogItem.link) ||
+    safeUrl('https://www.strainapi.com/strains/' + encodeURIComponent(detailSlug));
   const genetics = first(item, ['genetics','lineage','genetic_lineage','parentage']);
   const breeder = plainText(first(item, ['breeder','breeder_name','producer']) || '');
   const effects = first(item, ['effects','reported_effects']);
@@ -368,7 +399,7 @@ async function saveProfile(name, key, catalogItem) {
       UPDATE strain_profile_lookup
       SET status='pending',attempted_at=NULL,last_error=NULL,updated_at=now()
       WHERE status='not_found'
-        AND last_error LIKE 'No exact-name record in the current public StrainAPI catalog.%'
+        AND last_error IS DISTINCT FROM 'No exact-name result from individual StrainAPI search.'
     `);
 
     const batch = await pool.query(`
@@ -378,7 +409,7 @@ async function saveProfile(name, key, catalogItem) {
         OR (status='error' AND (attempted_at IS NULL OR attempted_at < now() - interval '6 hours'))
         OR (status='not_found' AND (attempted_at IS NULL OR attempted_at < now() - interval '30 days'))
         OR (status='partial' AND (attempted_at IS NULL OR attempted_at < now() - interval '7 days'))
-      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'error' THEN 1 WHEN 'partial' THEN 2 ELSE 3 END,
+      ORDER BY CASE status WHEN 'partial' THEN 0 WHEN 'pending' THEN 1 WHEN 'error' THEN 2 ELSE 3 END,
         strain_name
       LIMIT $1
     `, [BATCH_SIZE]);
@@ -391,8 +422,8 @@ async function saveProfile(name, key, catalogItem) {
         searched++;
         const candidates = rowsFrom(searchResult.payload);
         const item = candidates.find(candidate =>
-          normalizeName(candidate.name || candidate.display_title || candidate.title) === row.name_key &&
-          Boolean(candidate.slug)
+          normalizeName(recordName(candidate)) === row.name_key &&
+          Boolean(candidate.slug || candidate.id)
         );
         if (!item) {
           await pool.query(
