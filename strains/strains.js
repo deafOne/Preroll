@@ -1,32 +1,12 @@
 'use strict';
-const API_URL=String((window.PREROLL_CONFIG&&window.PREROLL_CONFIG.API_URL)||'').replace(new RegExp('/+$'),'');
+const API_URL=String((window.PREROLL_CONFIG&&window.PREROLL_CONFIG.API_URL)||'').replace(/\\/+$/,'');
 const $=s=>document.querySelector(s),PAGE_SIZE=24;
-let catalog=[],page=1;
-const profileCache=new Map();
+let catalog=[],page=1,currentRows=[],activeTrigger=null;
+const failedImages=new Set();
 function esc(s=''){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
-function sourceUrl(s){if(s.url&&(s.url.startsWith('https://')||s.url.startsWith('http://')))return s.url;return s.source==='leafly'?'https://www.leafly.com/strains/'+encodeURIComponent(s.id):s.source==='weedmaps'?'https://weedmaps.com/strains/'+encodeURIComponent(s.id):'#'}
-function cleanStrainName(value,id=''){
- let name=String(value||'').replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,' ')
-  .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,' ')
-  .replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&')
-  .replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&lt;/gi,'<').replace(/&gt;/gi,'>')
-  .replace(/\{[^{}]*\}/g,' ').replace(/(?:^|\s)@font-face[\s\S]*$/i,' ')
-  .replace(/\b(?:font-family|font-face|src|font-weight|font-style)\s*:[^;]+;?/gi,' ')
-  .replace(/\s+/g,' ').trim();
- if(!name||/@font-face|font-family\s*:|url\s*\(|\.woff2?\b|\{[^}]*\}/i.test(name)){
-  name=String(id||'').replace(/\.(?:html?|json)$/i,'').split(/[-_]+/).filter(Boolean).map(x=>x.length<=3?x.toUpperCase():x[0].toUpperCase()+x.slice(1)).join(' ');
- }
- return name.slice(0,180);
-}
-function junkStarTitle(name=''){return /\b\d+\s*(?:-|–|—|to)\s*(?:\d+\s*)?stars?\b|\b0\s*[-–—]\s*\*\s*stars?\b/i.test(String(name))||/\b\d+(?:\.\d+)?\s*stars?\b/i.test(String(name));}
-function hasPhotoHint(s){return Boolean(s.imageUrl||s.image_url||s.image||s.photo||s.photoUrl||s.photo_url||s.thumbnail||s.featured_image);}
-function filtered(){const q=$('#strainSearch').value.trim().toLowerCase(),type=$('#typeFilter').value,source=$('#sourceFilter').value;return catalog.filter(s=>{const name=cleanStrainName(s.name,s.id);return name&&!junkStarTitle(name)&&(!q||name.toLowerCase().includes(q)||String(s.id||'').toLowerCase().includes(q))&&(type==='all'||s.type===type)&&(source==='all'||s.source===source)}).sort((a,b)=>Number(hasPhotoHint(b))-Number(hasPhotoHint(a))||cleanStrainName(a.name,a.id).localeCompare(cleanStrainName(b.name,b.id)));}
-function validStrainDescription(value){
- const s=String(value||'').trim();
- if(!s)return '';
- if(/@font-face|font-family\s*:|\{\s*(src|font|color|margin|padding)\s*:|url\(\s*['"]?\/?static\/fonts|\.woff2?\b|<\/?(style|script)\b/i.test(s))return '';
- return s;
-}
+function normalize(s=''){return String(s).normalize('NFKD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()}
+function cleanStrainName(value,id=''){let name=String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/\\s+/g,' ').trim();if(!name||/@font-face|font-family\\s*:|url\\s*\\(|\\.woff2?\\b/i.test(name))name=String(id||'').replace(/\\.(?:html?|json)$/i,'').split(/[-_]+/).filter(Boolean).map(x=>x.length<=3?x.toUpperCase():x[0].toUpperCase()+x.slice(1)).join(' ');return name.slice(0,180)}
+function junkStarTitle(name=''){return /\\b\\d+(?:\\.\\d+)?\\s*stars?\\b|\\b0\\s*[-–—]\\s*\\*\\s*stars?\\b/i.test(String(name))}
 function displayValue(value){
  if(value===null||value===undefined||value==='')return '';
  if(Array.isArray(value))return value.map(displayValue).filter(Boolean).join(', ');
@@ -37,65 +17,61 @@ function displayValue(value){
  }
  return String(value);
 }
-function fact(label,value){const v=displayValue(value);if(!v)return '';return '<div class="strain-fact"><span>'+esc(label)+'</span><strong>'+esc(v)+'</strong></div>'}
-function thcDisplay(value){const v=displayValue(value);if(!v)return '';return /%|\bpercent\b|mg\s*\//i.test(v)?v:v+'%'}
-function cardMarkup(s,i){return '<article class="strain-card strain-card-rich" data-card-index="'+i+'"><div class="strain-photo-wrap"><img class="strain-photo" alt="" loading="lazy" hidden><div class="strain-photo-fallback">Checking for a verified strain photo…</div></div><div class="strain-card-body"><div class="strain-meta"><span class="pill">'+esc(s.type||'Unknown')+'</span><span class="pill">'+esc(s.source||'catalog')+'</span></div><h3>'+esc(s.name)+'</h3><p class="strain-description muted">Checking source record for a strain-specific description…</p><div class="strain-facts strain-facts-primary"></div><details class="strain-extra"><summary>View all available strain information</summary><div class="strain-facts strain-facts-all"></div><p class="strain-updated muted"></p></details><div class="card-actions"><a class="btn ghost small strain-source" href="'+sourceUrl(s)+'" target="_blank" rel="noopener noreferrer">Catalog source ↗</a></div></div></article>'}
-async function getProfile(s){
- if(s.profile)return s.profile;
- const key=String(s.id||s.slug||s.name);
- if(profileCache.has(key))return profileCache.get(key);
- const promise=(async()=>{const url=API_URL+'/api/strains/'+encodeURIComponent(key)+'/profile?name='+encodeURIComponent(s.name);const r=await fetch(url,{headers:{Accept:'application/json'}});if(!r.ok)throw new Error('No exact source profile');return r.json()})();
- profileCache.set(key,promise);try{return await promise}catch(e){profileCache.delete(key);throw e}
+function percentValue(value){const v=displayValue(value);if(!v)return '';return /%|percent|mg\\s*\\//i.test(v)||!/^\\s*\\d+(?:\\.\\d+)?(?:\\s*[–-]\\s*\\d+(?:\\.\\d+)?)?\\s*$/.test(v)?v:v+'%'}
+function fact(label,value){const v=displayValue(value);return v?'<div class="strain-fact"><span>'+esc(label)+'</span><strong>'+esc(v)+'</strong></div>':''}
+function formatDate(value){if(!value)return 'Not supplied';const d=new Date(value);return Number.isNaN(d.getTime())?'Not supplied':d.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})}
+function profileReady(s){const p=s.profile||{};return Boolean(s.name&&p.description&&p.description.length>=20&&p.thc!==null&&p.thc!==undefined&&p.cbd!==null&&p.cbd!==undefined&&p.terpenes&&displayValue(p.terpenes)&&p.imageUrl&&p.imagePageUrl&&p.imageLicense&&p.sourceUrl)}
+function filtered(){const q=$('#strainSearch').value.trim().toLowerCase(),type=$('#typeFilter').value,source=$('#sourceFilter').value;return catalog.filter(s=>{const name=cleanStrainName(s.name,s.id);return !failedImages.has(String(s.id))&&profileReady(s)&&name&&!junkStarTitle(name)&&(!q||name.toLowerCase().includes(q)||String(s.id||'').toLowerCase().includes(q))&&(type==='all'||s.type===type)&&(source==='all'||s.source===source)}).sort((a,b)=>cleanStrainName(a.name,a.id).localeCompare(cleanStrainName(b.name,b.id)))}
+function cardMarkup(s,i){const p=s.profile;return '<article class="strain-card strain-card-rich"><div class="strain-photo-wrap"><img class="strain-photo" src="'+esc(p.imageUrl)+'" alt="'+esc(p.imageAlt||s.name+' strain photograph')+'" loading="lazy" decoding="async"></div><div class="strain-card-body"><div class="strain-meta"><span class="pill">'+esc(s.type||'Type not stated')+'</span><span class="pill">Verified profile</span></div><h3>'+esc(s.name)+'</h3><p class="strain-description muted">'+esc(p.description)+'</p><div class="strain-facts">'+fact('THC',percentValue(p.thc))+fact('CBD',percentValue(p.cbd))+fact('Terpenes',p.terpenes)+'</div><div class="card-actions"><button class="btn primary small" type="button" data-open-strain="'+i+'">Explore strain</button></div></div></article>'}
+function ensureModal(){const modal=$('#strainModal');if(!modal)return null;const close=$('#strainModalClose');if(close&&!close.dataset.bound){close.dataset.bound='1';close.addEventListener('click',closeModal)}if(!modal.dataset.bound){modal.dataset.bound='1';modal.addEventListener('click',e=>{if(e.target===modal)closeModal()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.hidden)closeModal()})}return modal}
+function modalFacts(p){
+ const rows=[
+  fact('THC',percentValue(p.thc)),fact('CBD',percentValue(p.cbd)),fact('Terpene profile',p.terpenes),
+  fact('Genetics / lineage',p.genetics),fact('Breeder',p.breeder),fact('Reported effects',p.effects),
+  fact('Flavor',p.flavor),fact('Aroma',p.aroma),fact('Flowering time',p.flowering),
+  fact('Yield',p.yield),fact('Data provider',p.provider),fact('Source updated',formatDate(p.updatedAt)),
+  ...Object.entries(p.additionalFields||{}).map(([k,v])=>fact(k.replace(/_/g,' '),v))
+ ].filter(Boolean);
+ return rows.join('');
 }
-async function enrichCard(card,s){
- try{
-  const p=await getProfile(s);
-  const desc=card.querySelector('.strain-description');
-  desc.textContent=validStrainDescription(p.description)||'No clean, strain-specific description is published by the connected source.';
-  const primary=[fact('Genetics / lineage',p.genetics),fact('THC',thcDisplay(p.thc))||fact('THC','Not published by source'),fact('CBD',p.cbd),fact('Terpene profile',p.terpenes)||fact('Terpene profile','Not published by source')].filter(Boolean);
-  card.querySelector('.strain-facts-primary').innerHTML=primary.join('');
-  const all=[fact('Classification',p.type),fact('Indica share',p.indicaPercent),fact('Sativa share',p.sativaPercent),fact('Breeder',p.breeder),fact('Aliases',p.aliases),fact('Seed type',p.seedType),fact('Genetics / lineage',p.genetics),fact('THC',p.thc),fact('CBD',p.cbd),fact('Terpenes',p.terpenes),fact('Reported effects',p.effects),fact('Flavor',p.flavor),fact('Aroma',p.aroma),fact('Flowering time',p.flowering),fact('Outdoor harvest',p.outdoorHarvest),fact('Plant structure',p.plantStructure),fact('Yield',p.yield),fact('Evidence / data notes',p.evidence),fact('Published',p.publishedAt),fact('Last updated',p.updatedAt),...Object.entries(p.additionalFields||{}).map(([k,v])=>fact(k.replace(/_/g,' '),v))].filter(Boolean);
-  card.querySelector('.strain-facts-all').innerHTML=all.length?all.join(''):'<p class="muted">The source has not published additional profile fields for this strain yet.</p>';
-  card.querySelector('.strain-updated').textContent='Source: StrainAPI · '+(p.updatedAt?'Updated '+new Date(p.updatedAt).toLocaleDateString():'No update date supplied');
-  const link=card.querySelector('.strain-source');if(p.sourceUrl){link.href=p.sourceUrl;link.textContent='Open original strain profile ↗'}
-  await PrerollCommons.loadStrainImage(s.name,card.querySelector('.strain-photo-wrap'));
- }catch(e){
-  const missing=e.status===404?'Not published by connected source':'Source temporarily unavailable';
-  card.querySelector('.strain-description').textContent=e.status===404?'No exact-name detailed profile is published by the connected source. No THC or terpene values have been guessed.':'The strain profile source could not be reached. Try again later; no values have been guessed.';
-  card.querySelector('.strain-facts-primary').innerHTML=[fact('THC',missing),fact('Terpene profile',missing)].join('');
-  await PrerollCommons.loadStrainImage(s.name,card.querySelector('.strain-photo-wrap'));
- }
+function openModal(s,trigger){
+ const modal=ensureModal();if(!modal)return;
+ const p=s.profile;activeTrigger=trigger||document.activeElement;
+ const body=$('#strainModalBody');
+ body.innerHTML='<div class="strain-modal-hero"><img class="strain-modal-photo" src="'+esc(p.imageUrl)+'" alt="'+esc(p.imageAlt||s.name+' strain photograph')+'"><div class="strain-modal-heading"><p class="eyebrow">VERIFIED STRAIN PROFILE</p><h2 id="strainModalTitle">'+esc(s.name)+'</h2><p>'+esc(s.type||'Classification not stated')+'</p><p class="strain-modal-description">'+esc(p.description)+'</p></div></div><div class="strain-modal-section"><h3>Cannabinoids & terpene profile</h3><div class="strain-facts strain-modal-facts">'+modalFacts(p)+'</div></div><div class="strain-modal-section"><h3>Photograph & source records</h3><p class="muted">Photo: <a href="'+esc(p.imagePageUrl)+'" target="_blank" rel="noopener noreferrer">'+esc(p.imageArtist||'Image contributor')+'</a> · '+esc(p.imageLicense||'License details')+'</p><p class="muted">Strain profile: <a href="'+esc(p.sourceUrl)+'" target="_blank" rel="noopener noreferrer">Open original source ↗</a></p><p class="muted">Profile checked: '+esc(formatDate(p.fetchedAt||p.updatedAt))+'</p></div><p class="strain-modal-note">Reference cultivar data can vary between growers and batches. For a specific product, use the batch-matched Certificate of Analysis (COA); this profile is not a substitute for it.</p>';
+ modal.hidden=false;modal.setAttribute('aria-hidden','false');document.body.classList.add('strain-modal-open');$('#strainModalClose').focus();
+ const img=body.querySelector('.strain-modal-photo');img.addEventListener('error',()=>{failedImages.add(String(s.id));closeModal();render();$('#status').textContent='A photo could not be loaded; that strain has been temporarily withheld.'},{once:true});
 }
-async function enrichVisible(rows){
- let next=0;const workers=Array.from({length:3},async()=>{while(next<rows.length){const i=next++;const card=$('#strainGrid').querySelector('[data-card-index="'+i+'"]');if(card)await enrichCard(card,rows[i]);}});
- await Promise.all(workers);
-}
+function closeModal(){const modal=$('#strainModal');if(!modal||modal.hidden)return;modal.hidden=true;modal.setAttribute('aria-hidden','true');document.body.classList.remove('strain-modal-open');if(activeTrigger&&typeof activeTrigger.focus==='function')activeTrigger.focus();activeTrigger=null}
 function render(){
  const all=filtered(),pages=Math.max(1,Math.ceil(all.length/PAGE_SIZE));page=Math.min(page,pages);
- const start=(page-1)*PAGE_SIZE,rows=all.slice(start,start+PAGE_SIZE);
- $('#resultTitle').textContent=all.length+' strains';$('#resultCount').textContent=all.length+' matches · page '+page+' of '+pages;
- $('#strainGrid').innerHTML=rows.length?rows.map(cardMarkup).join(''):'<p class="muted">No matching strains.</p>';
+ const start=(page-1)*PAGE_SIZE;currentRows=all.slice(start,start+PAGE_SIZE);
+ $('#resultTitle').textContent=all.length+' verified strains';$('#resultCount').textContent=all.length+' approved profiles · page '+page+' of '+pages;
+ $('#strainGrid').innerHTML=currentRows.length?currentRows.map(cardMarkup).join(''):'<div class="strain-empty"><h3>No fully verified strains are ready yet.</h3><p>Strains remain hidden until exact-name source data, THC, CBD, terpenes, a description, and a licensed strain-matched photograph are all confirmed.</p></div>';
+ $('#strainGrid').querySelectorAll('[data-open-strain]').forEach(button=>button.addEventListener('click',()=>openModal(currentRows[Number(button.dataset.openStrain)],button)));
+ $('#strainGrid').querySelectorAll('.strain-photo').forEach(img=>img.addEventListener('error',()=>{const card=img.closest('.strain-card');const index=[...$('#strainGrid').children].indexOf(card);const strain=currentRows[index];if(strain)failedImages.add(String(strain.id));render();$('#status').textContent='A photo could not be loaded; the affected strain was withheld.'},{once:true}));
  const pager=[];if(page>1)pager.push('<button class="btn ghost small" data-page="'+(page-1)+'">← Previous</button>');if(page<pages)pager.push('<button class="btn small" data-page="'+(page+1)+'">Next →</button>');$('#pager').innerHTML=pager.join('');
  $('#pager').querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{page=Number(b.dataset.page);render();window.scrollTo({top:0,behavior:'smooth'})});
- enrichVisible(rows);
 }
 async function load(){
  try{
   if(!API_URL)throw new Error('Verified strain API is not configured');
-  const response=await fetch(API_URL+'/api/strains?limit=20000',{cache:'no-store',headers:{Accept:'application/json'}});
+  const response=await fetch(API_URL+'/api/strains/published?limit=20000',{cache:'no-store',headers:{Accept:'application/json'}});
   const data=await response.json();
   if(!response.ok)throw new Error(data.error||'Verified strain data unavailable');
-  catalog=(Array.isArray(data.strains)?data.strains:[]).map(s=>({...s,name:cleanStrainName(s.name,s.id||s.slug)})).filter(s=>s.name);
+  catalog=(Array.isArray(data.strains)?data.strains:[]).map(s=>({...s,name:cleanStrainName(s.name,s.id)})).filter(profileReady);
   const sf=$('#sourceFilter');
   for(const src of [...new Set(catalog.map(x=>x.source).filter(Boolean))].sort()){
    if(![...sf.options].some(o=>o.value===src)){const op=document.createElement('option');op.value=src;op.textContent=src;sf.appendChild(op)}
   }
-  const coverage=data.profileCoverage||{};$('#status').textContent='Strain catalog · '+catalog.length.toLocaleString()+' records · '+Number(coverage.complete||0).toLocaleString()+' with both THC and terpene data · missing source data is flagged';
+  const q=data.coverage?.queue||{},waiting=Math.max(0,Number(q.total||0)-Number(q.complete||0));
+  $('#status').textContent=catalog.length.toLocaleString()+' fully verified profiles published · '+waiting.toLocaleString()+' catalog records still withheld pending complete evidence';
   render();
  }catch(e){
-  $('#status').textContent='Strain catalog temporarily unavailable';
-  $('#strainGrid').innerHTML='<p class="muted">The strain catalog could not be loaded. Please try again shortly.</p>';
+  $('#status').textContent='Verified strain directory temporarily unavailable';
+  $('#strainGrid').innerHTML='<div class="strain-empty"><h3>Verified profiles could not be loaded.</h3><p>No unverified strain names or placeholder photos are being displayed. Please retry shortly.</p></div>';
+  console.error('Strain directory load failed:',e);
  }
 }
 $('#strainSearch').addEventListener('input',()=>{page=1;render()});$('#typeFilter').addEventListener('change',()=>{page=1;render()});$('#sourceFilter').addEventListener('change',()=>{page=1;render()});
-$('#menuBtn').addEventListener('click',()=>$('#nav').classList.toggle('open'));$('#year').textContent=new Date().getFullYear();load();
+$('#menuBtn').addEventListener('click',()=>$('#nav').classList.toggle('open'));$('#year').textContent=new Date().getFullYear();ensureModal();load();
