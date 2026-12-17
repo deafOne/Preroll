@@ -57,4 +57,33 @@ jobs:
           console.log('Dr Terpenstein API smoke test passed:', result.mode, result.sources.length, 'sources');
           })().catch(error => { console.error(error); process.exit(1); });
           NODE
-
+      - name: Smoke-test verified strain publication gate
+        run: |
+          node <<'NODE'
+          (async () => {
+            const base = 'https://preroll-v2wf.onrender.com';
+            const response = await fetch(base + '/api/strains/published?limit=24', {
+              headers: { Accept: 'application/json', Origin: 'https://preroll.org' },
+              signal: AbortSignal.timeout(30000)
+            });
+            const data = await response.json();
+            if (!response.ok || !Array.isArray(data.strains) || !data.coverage?.queue) {
+              throw new Error('Verified strain publication endpoint is unhealthy: ' + JSON.stringify(data));
+            }
+            for (const row of data.strains) {
+              const p = row.profile || {};
+              const complete = row.name && p.description && p.description.length >= 20 &&
+                p.thc !== null && p.thc !== undefined &&
+                p.cbd !== null && p.cbd !== undefined &&
+                p.terpenes && p.imageUrl && p.imagePageUrl &&
+                p.imageLicense && p.sourceUrl;
+              if (!complete) throw new Error('Incomplete strain escaped publication gate: ' + row.name);
+            }
+            const page = await fetch('https://preroll.org/strains/', { signal: AbortSignal.timeout(20000) });
+            const html = await page.text();
+            if (!page.ok || !html.includes('strainModal') || !html.includes('strains.js?v=12')) {
+              throw new Error('Strain library overlay is not deployed.');
+            }
+            console.log('Verified strain gate passed:', data.strains.length, 'published records; queue:', JSON.stringify(data.coverage.queue));
+          })().catch(error => { console.error(error); process.exit(1); });
+          NODE
