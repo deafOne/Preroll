@@ -155,7 +155,7 @@ async function readProviderMenuSnapshot(key){
 }
 async function saveMenuSnapshot(key,payload){
  if(!pool)return;
- await pool.query("INSERT INTO market_menu_cache(cache_key,payload,fetched_at) VALUES($1,$2::jsonb,COALESCE(NULLIF($3,'')::timestamptz,now())) ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at",[key,JSON.stringify(payload),payload.fetchedAt||new Date().toISOString()]);
+ await pool.query("INSERT INTO market_menu_cache(cache_key,payload,fetched_at) VALUES($1,$2::jsonb,COALESCE(NULLIF($3,'')::timestamptz,now())) ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at",[key,JSON.stringify(payload),payload.checkedAt||payload.fetchedAt||new Date().toISOString()]);
 }
 async function readMenuSnapshot(key){
  if(!pool)return null;
@@ -710,7 +710,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
  let savedSnapshot=null;
  try{
   savedSnapshot=await readMenuSnapshot(cacheKey);
-  if(savedSnapshot&&Date.now()-Date.parse(savedSnapshot.fetchedAt)<23*60*60*1000+55*60*1000){
+  if(savedSnapshot&&Date.now()-Date.parse(savedSnapshot.fetchedAt)<(savedSnapshot.payload.stale?60*60*1000:23*60*60*1000+55*60*1000)){
    res.setHeader('Cache-Control','private, max-age=300');
    return res.json({...savedSnapshot.payload,cacheState:'fresh-cache',cacheAgeMinutes:Math.max(0,Math.round((Date.now()-Date.parse(savedSnapshot.fetchedAt))/60000)),providerBudget:await apiShBudgetStatus()});
   }
@@ -736,7 +736,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
     const menus=await Promise.all(verified.map(async store=>{
      const menuCacheKey='dutchie-menu:'+String(store.slug);
      const stored=await readProviderMenuSnapshot(menuCacheKey);
-     if(stored&&Date.now()-Date.parse(stored.fetchedAt)<23*60*60*1000+55*60*1000)return stored.payload;
+     if(stored&&Date.now()-Date.parse(stored.fetchedAt)<(stored.payload.stale?60*60*1000:23*60*60*1000+55*60*1000))return stored.payload;
      try{
       const result=await cached('apish-menu:'+String(store.slug),23*60*60*1000+55*60*1000,async()=>{
        const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec',fresh:'1',raw:'0'});
@@ -748,6 +748,9 @@ app.get('/api/market/flower',async(req,res,next)=>{
      }catch(error){if(stored)return {...stored.payload,stale:true,fetched_at:stored.fetchedAt};throw error}
     }));
     const checkedAt=new Date().toISOString(),products=[];
+    const menuStaleCount=menus.filter(menu=>menu.stale).length;
+    const menuFetchTimes=menus.map(menu=>Date.parse(menu.fetched_at||menu.fetchedAt||checkedAt)).filter(Number.isFinite);
+    const sourceAsOf=menuFetchTimes.length?new Date(Math.min(...menuFetchTimes)).toISOString():checkedAt;
     verified.forEach((store,index)=>{
      const menu=menus[index],license=active.find(x=>{
       const street=normStreet(store.street||String(store.address||'').split(',')[0]),city=normName(store.city),name=normName(store.name);
@@ -791,7 +794,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
      }
     });
     products.sort((a,b)=>a.price-b.price);
-    return {provider:'Dutchie public menu via API.SH; retailer name/address matched to active NY OCM license',fetchedAt:checkedAt,retailerCount:verified.length,productCount:products.length,coverage:'Dutchie-powered retailers only',products:products.slice(0,250)};
+    return {provider:'Dutchie public menu via API.SH; retailer name/address matched to active NY OCM license',fetchedAt:sourceAsOf,checkedAt,stale:menuStaleCount>0,staleMenuCount:menuStaleCount,retailerCount:verified.length,productCount:products.length,coverage:'Dutchie-powered retailers only',products:products.slice(0,250)};
    });
    await saveMenuSnapshot(cacheKey,data);
    res.setHeader('Cache-Control','private, max-age=300');return res.json({...data,cacheState:'refreshed',providerBudget:await apiShBudgetStatus()});
