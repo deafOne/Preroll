@@ -1,7 +1,7 @@
 (()=>{'use strict';
 const API=String(window.PREROLL_CONFIG?.API_URL||'').replace(/\/+$/,'');
 const $=id=>document.getElementById(id);
-let coords=null,products=[],view='listings',snapshot=null,refreshTimer=null,loading=false;
+let coords=null,products=[],view='listings',snapshot=null,refreshTimer=null,loading=false,historyLoading=false,lastHistoryCheck=0;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=n=>Number.isFinite(Number(n))?'$'+Number(n).toFixed(2):'—';
 const safeUrl=v=>{try{const u=new URL(String(v));return u.protocol==='https:'?u.href:''}catch{return ''}};
@@ -93,6 +93,29 @@ function render(){
  if(view==='compare'){renderCompare(list);$('pcResultsTitle').textContent='Compare the same product';}
  else{$('pcResultsTitle').textContent='Live flower listings';const best=list.length?list.reduce((a,b)=>a.price<=b.price?a:b):null;$('pcResults').innerHTML=list.length?list.map(p=>card(p,best&&p===best)).join(''):'<div class="pc-empty">No listings match these filters. Try clearing filters or widening your search radius.</div>'}
 }
+async function loadHistoricalInsights(){
+ if(!coords||!API||historyLoading||Date.now()-lastHistoryCheck<5*60*1000)return;
+ historyLoading=true;lastHistoryCheck=Date.now();
+ try{
+  const params=new URLSearchParams({lat:String(coords.latitude),lng:String(coords.longitude),radius:$('pcRadius').value});
+  const response=await fetch(API+'/api/market/insights?'+params.toString(),{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  if(!response.ok)throw new Error('Historical analytics HTTP '+response.status);
+  const data=await response.json(),s=data.summary||{};
+  const fmt=n=>Number.isFinite(Number(n))?Number(n).toLocaleString():'—';
+  $('pcHistoryMetrics').innerHTML=[['Historical products',fmt(s.unique_products)],['Median price / gram',s.median_price_per_gram!==null&&s.median_price_per_gram!==undefined?money(s.median_price_per_gram):'—'],['Matched retailers',fmt(s.retailers)],['Observed menu rows',fmt(s.observations)]].map(x=>'<div><small>'+esc(x[0])+'</small><b>'+esc(x[1])+'</b></div>').join('');
+  const trend=Array.isArray(data.trend)?data.trend.slice(-14):[],values=trend.map(x=>Number(x.median_price_per_gram)).filter(Number.isFinite),max=Math.max(1,...values);
+  $('pcHistoryTrend').innerHTML=trend.length?trend.map(x=>{const value=Number(x.median_price_per_gram);const day=new Date(x.day).toLocaleDateString(undefined,{month:'numeric',day:'numeric'});return '<div class="pc-history-day" title="'+esc(day+' · median '+(Number.isFinite(value)?money(value)+'/g':'not available')+' · '+fmt(x.observations)+' observations')+'"><b>'+(Number.isFinite(value)?money(value):'—')+'</b><i style="height:'+Math.max(3,Math.round((Number.isFinite(value)?value:0)/max*72))+'px"></i><span>'+esc(day)+'</span></div>'}).join(''):'<p class="pc-muted">No historical trend yet. This chart fills as the same local market is checked on future days.</p>';
+  $('pcHistoryUpdated').textContent='Latest stored observation: '+(s.latest_observation?new Date(s.latest_observation).toLocaleString():'none')+' · '+(data.windowDays||30)+'-day window';
+  const historicTerps=Array.isArray(data.topTerpenes)?data.topTerpenes:[];
+  if(historicTerps.length){
+   const existing=$('pcTerpeneSignals').innerHTML;
+   $('pcTerpeneSignals').innerHTML=historicTerps.map(t=>'<div class="pc-signal-row"><span>30-day terpene · '+esc(t.name||'Unspecified')+'</span><b>'+fmt(t.listings)+' listings</b></div>').join('')+existing;
+  }
+ }catch(error){
+  $('pcHistoryUpdated').textContent='Historical analytics unavailable: '+(error.message||'request failed');
+ }finally{historyLoading=false}
+}
+
 async function loadMenus(){
  if(loading)return;if(!coords){setStatus('Use location to find nearby licensed shops and current menu listings.');return}
  if(!API){setStatus('Preroll API URL is not configured.','warn');return}
@@ -127,7 +150,7 @@ async function loadMenus(){
  }catch(error){
   setStatus(error.message||'Live menu data is temporarily unavailable.','warn');
   setEmpty('The menu feed could not be reached. No sample or estimated prices are shown. Retry when the provider is available.');
- }finally{loading=false;$('pcLocate').disabled=false;$('pcRefresh').disabled=false}
+ }finally{loading=false;$('pcLocate').disabled=false;$('pcRefresh').disabled=false;loadHistoricalInsights()}
 }
 
 async function loadMarketOverview(){
