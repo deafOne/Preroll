@@ -32,6 +32,7 @@ jobs:
       - name: Smoke-test deployed Dr Terpenstein API
         run: |
           node <<'NODE'
+          (async () => {
           const base = 'https://preroll-v2wf.onrender.com';
           const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
           let status;
@@ -54,5 +55,6 @@ jobs:
             throw new Error('Dr Terpenstein answer smoke test failed: ' + JSON.stringify(result));
           }
           console.log('Dr Terpenstein API smoke test passed:', result.mode, result.sources.length, 'sources');
+          })().catch(error => { console.error(error); process.exit(1); });
           NODE
 
