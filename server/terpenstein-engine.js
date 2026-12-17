@@ -1,4 +1,5 @@
 'use strict';
+// Dedicated Preroll cannabis RAG engine with an optional, server-only generative model adapter.
 const KB=[
 {id:'terpenes',title:'Terpenes',terms:['terpene','myrcene','limonene','caryophyllene','pinene','linalool','terpinolene','humulene','ocimene'],text:'Terpenes are volatile compounds found in many plants. In cannabis they contribute to aroma and flavor. Their levels vary by cultivar, growing conditions, harvest, processing, storage and batch. A terpene profile describes reported chemistry; it does not reliably predict an individual effect or establish a medical benefit.',url:'https://pubchem.ncbi.nlm.nih.gov/'},
 {id:'cannabinoids',title:'Cannabinoids and THC/CBD',terms:['cannabinoid','thc','delta-9','cbd','cannabidiol','cbn','cbg'],text:'Cannabinoids are compounds that interact with the endocannabinoid system. THC is intoxicating; CBD is not intoxicating in the same way. Label values may be percentages by weight or milligrams per serving or package; these units are not interchangeable. A strain name is not a substitute for a batch-specific certificate of analysis.',url:'https://nida.nih.gov/research-topics/cannabis-marijuana'},
