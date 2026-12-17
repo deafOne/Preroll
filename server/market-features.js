@@ -16,7 +16,8 @@ module.exports = async function registerMarketFeatures(app, deps) {
     catch (e) { console.error('Web Push VAPID configuration invalid:', e.message); }
   }
 
-  await pool.query("CREATE TABLE IF NOT EXISTS market_price_observations (id BIGSERIAL PRIMARY KEY, product_key CHAR(64) NOT NULL, product_name VARCHAR(180) NOT NULL, brand VARCHAR(120), retailer_name VARCHAR(180) NOT NULL, license_number VARCHAR(100), address VARCHAR(180), city VARCHAR(100), weight VARCHAR(40), weight_grams NUMERIC(10,3), price NUMERIC(10,2) NOT NULL, price_per_gram NUMERIC(10,4), product_url TEXT, provider VARCHAR(40), observed_at TIMESTAMPTZ NOT NULL DEFAULT now())");
+  await pool.query("CREATE TABLE IF NOT EXISTS market_price_observations (id BIGSERIAL PRIMARY KEY, product_key CHAR(64) NOT NULL, product_name VARCHAR(180) NOT NULL, brand VARCHAR(120), retailer_name VARCHAR(180) NOT NULL, license_number VARCHAR(100), address VARCHAR(180), city VARCHAR(100), weight VARCHAR(40), weight_grams NUMERIC(10,3), price NUMERIC(10,2) NOT NULL, price_per_gram NUMERIC(10,4), product_url TEXT, provider VARCHAR(40), observed_at TIMESTAMPTZ NOT NULL DEFAULT now(), thc NUMERIC(7,3), cbd NUMERIC(7,3), total_terpenes NUMERIC(9,4), strain_type VARCHAR(40), on_special BOOLEAN NOT NULL DEFAULT false, original_price NUMERIC(10,2), special_price NUMERIC(10,2), quantity_available INTEGER, terpenes JSONB NOT NULL DEFAULT '[]'::jsonb, effects JSONB NOT NULL DEFAULT '{}'::jsonb, specials JSONB NOT NULL DEFAULT '[]'::jsonb, image_url TEXT, lab_results_url TEXT, menu_updated_at TIMESTAMPTZ, retailer_latitude NUMERIC(10,7), retailer_longitude NUMERIC(10,7), menu_product_id VARCHAR(100))");
+  await pool.query("ALTER TABLE market_price_observations ADD COLUMN IF NOT EXISTS thc NUMERIC(7,3), ADD COLUMN IF NOT EXISTS cbd NUMERIC(7,3), ADD COLUMN IF NOT EXISTS total_terpenes NUMERIC(9,4), ADD COLUMN IF NOT EXISTS strain_type VARCHAR(40), ADD COLUMN IF NOT EXISTS on_special BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS original_price NUMERIC(10,2), ADD COLUMN IF NOT EXISTS special_price NUMERIC(10,2), ADD COLUMN IF NOT EXISTS quantity_available INTEGER, ADD COLUMN IF NOT EXISTS terpenes JSONB NOT NULL DEFAULT '[]'::jsonb, ADD COLUMN IF NOT EXISTS effects JSONB NOT NULL DEFAULT '{}'::jsonb, ADD COLUMN IF NOT EXISTS specials JSONB NOT NULL DEFAULT '[]'::jsonb, ADD COLUMN IF NOT EXISTS image_url TEXT, ADD COLUMN IF NOT EXISTS lab_results_url TEXT, ADD COLUMN IF NOT EXISTS menu_updated_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS retailer_latitude NUMERIC(10,7), ADD COLUMN IF NOT EXISTS retailer_longitude NUMERIC(10,7), ADD COLUMN IF NOT EXISTS menu_product_id VARCHAR(100)");
   await pool.query("CREATE INDEX IF NOT EXISTS idx_market_price_key_time ON market_price_observations(product_key, observed_at DESC)");
   await pool.query("CREATE INDEX IF NOT EXISTS idx_market_price_observed ON market_price_observations(observed_at DESC)");
   await pool.query("CREATE TABLE IF NOT EXISTS strain_profiles (name_key TEXT PRIMARY KEY, strain_name VARCHAR(180) NOT NULL, thc JSONB, terpenes JSONB, cbd JSONB, source_url TEXT, source VARCHAR(40) NOT NULL DEFAULT 'StrainAPI', source_updated_at TIMESTAMPTZ, fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
@@ -108,14 +109,28 @@ module.exports = async function registerMarketFeatures(app, deps) {
         retailer_name:String(p.retailerName).slice(0,180),license_number:String(p.licenseNumber || '').slice(0,100),
         address:String(p.address || '').slice(0,180),city:String(p.city || '').slice(0,100),weight:String(p.weight || '').slice(0,40),
         weight_grams:weightGrams,price,price_per_gram:weightGrams ? Number((price/weightGrams).toFixed(4)) : null,
-        product_url:safeHttpUrl(p.productUrl) || null,provider:String(p.menuProvider || '').slice(0,40),observed_at:checked
+        product_url:safeHttpUrl(p.productUrl) || null,provider:String(p.menuProvider || '').slice(0,40),observed_at:checked,
+        thc:p.thc!==null&&p.thc!==undefined&&Number.isFinite(Number(p.thc))?Number(p.thc):null,
+        cbd:p.cbd!==null&&p.cbd!==undefined&&Number.isFinite(Number(p.cbd))?Number(p.cbd):null,
+        total_terpenes:p.totalTerpenes!==null&&p.totalTerpenes!==undefined&&Number.isFinite(Number(p.totalTerpenes))?Number(p.totalTerpenes):null,
+        strain_type:String(p.strainType||'').slice(0,40)||null,on_special:Boolean(p.onSpecial),
+        original_price:Number.isFinite(Number(p.originalPrice))?Number(p.originalPrice):null,
+        special_price:p.specialPrice!==null&&p.specialPrice!==undefined&&Number.isFinite(Number(p.specialPrice))?Number(p.specialPrice):null,
+        quantity_available:Number.isFinite(Number(p.quantityAvailable))?Math.trunc(Number(p.quantityAvailable)):null,
+        terpenes:Array.isArray(p.terpenes)?p.terpenes.slice(0,12):[],effects:p.effects&&typeof p.effects==='object'?p.effects:{},
+        specials:Array.isArray(p.specials)?p.specials.slice(0,8):[],image_url:safeHttpUrl(p.imageUrl)||null,
+        lab_results_url:safeHttpUrl(p.labResultsUrl)||null,menu_updated_at:p.lastMenuUpdatedAt&&Number.isFinite(Date.parse(p.lastMenuUpdatedAt))?new Date(p.lastMenuUpdatedAt).toISOString():null,
+        retailer_latitude:Number.isFinite(Number(p.retailerLatitude))?Number(p.retailerLatitude):null,
+        retailer_longitude:Number.isFinite(Number(p.retailerLongitude))?Number(p.retailerLongitude):null,
+        menu_product_id:String(p.menuProductId||'').slice(0,100)||null
       });
     }
     if (!normalized.length) return;
     await pool.query(
-      "INSERT INTO market_price_observations (product_key,product_name,brand,retailer_name,license_number,address,city,weight,weight_grams,price,price_per_gram,product_url,provider,observed_at) " +
-      "SELECT x.product_key,x.product_name,x.brand,x.retailer_name,x.license_number,x.address,x.city,x.weight,x.weight_grams,x.price,x.price_per_gram,x.product_url,x.provider,COALESCE(x.observed_at,now()) " +
-      "FROM jsonb_to_recordset($1::jsonb) AS x(product_key char(64),product_name varchar(180),brand varchar(120),retailer_name varchar(180),license_number varchar(100),address varchar(180),city varchar(100),weight varchar(40),weight_grams numeric,price numeric,price_per_gram numeric,product_url text,provider varchar(40),observed_at timestamptz)",
+      "INSERT INTO market_price_observations (product_key,product_name,brand,retailer_name,license_number,address,city,weight,weight_grams,price,price_per_gram,product_url,provider,observed_at,thc,cbd,total_terpenes,strain_type,on_special,original_price,special_price,quantity_available,terpenes,effects,specials,image_url,lab_results_url,menu_updated_at,retailer_latitude,retailer_longitude,menu_product_id) " +
+      "SELECT x.product_key,x.product_name,x.brand,x.retailer_name,x.license_number,x.address,x.city,x.weight,x.weight_grams,x.price,x.price_per_gram,x.product_url,x.provider,COALESCE(x.observed_at,now()),x.thc,x.cbd,x.total_terpenes,x.strain_type,x.on_special,x.original_price,x.special_price,x.quantity_available,x.terpenes,x.effects,x.specials,x.image_url,x.lab_results_url,x.menu_updated_at,x.retailer_latitude,x.retailer_longitude,x.menu_product_id " +
+      "FROM jsonb_to_recordset($1::jsonb) AS x(product_key char(64),product_name varchar(180),brand varchar(120),retailer_name varchar(180),license_number varchar(100),address varchar(180),city varchar(100),weight varchar(40),weight_grams numeric,price numeric,price_per_gram numeric,product_url text,provider varchar(40),observed_at timestamptz,thc numeric,cbd numeric,total_terpenes numeric,strain_type varchar(40),on_special boolean,original_price numeric,special_price numeric,quantity_available integer,terpenes jsonb,effects jsonb,specials jsonb,image_url text,lab_results_url text,menu_updated_at timestamptz,retailer_latitude numeric,retailer_longitude numeric,menu_product_id varchar(100)) x " +
+      "WHERE NOT EXISTS (SELECT 1 FROM market_price_observations prior WHERE prior.product_key=x.product_key AND COALESCE(prior.license_number,'')=COALESCE(x.license_number,'') AND prior.observed_at=COALESCE(x.observed_at,now()))",
       [JSON.stringify(normalized)]
     );
     const alerts = await pool.query(
@@ -227,6 +242,22 @@ module.exports = async function registerMarketFeatures(app, deps) {
       res.json({matches,requestedTerpenes:requested,reportedEffectFilter:effect || null,
         note:'Matches use the connected strain source and its reported strain-level chemistry/effect fields. Source-supplied lab links are shown only when present; the COA search link opens an independent NY batch index and users must confirm the exact product and lot.'});
     } catch(e) { console.error('Terpene strain matching failed:',e.message);res.status(502).json({error:'The connected strain source is temporarily unavailable.'}); }
+  });
+
+  app.get('/api/market/insights', async (req,res) => {
+    try {
+      const lat=Number(req.query.lat),lng=Number(req.query.lng),radius=Number(req.query.radius||10);
+      if(!Number.isFinite(lat)||lat < -90||lat > 90||!Number.isFinite(lng)||lng < -180||lng > 180||!Number.isFinite(radius)||radius<1||radius>50)return res.status(400).json({error:'Valid coordinates and a radius from 1 to 50 miles are required.'});
+      const distanceSql="(3958.7613*2*asin(sqrt(LEAST(1,power(sin(radians(retailer_latitude-$1)/2),2)+cos(radians($1))*cos(radians(retailer_latitude))*power(sin(radians(retailer_longitude-$2)/2),2)))))";
+      const where="observed_at>=now()-interval '30 days' AND retailer_latitude IS NOT NULL AND retailer_longitude IS NOT NULL AND "+distanceSql+"<=$3";
+      const [summary,trend,terpenes]=await Promise.all([
+        pool.query("SELECT COUNT(*)::int AS observations,COUNT(DISTINCT product_key)::int AS unique_products,COUNT(DISTINCT NULLIF(license_number,''))::int AS retailers,COUNT(DISTINCT NULLIF(brand,''))::int AS brands,COUNT(*) FILTER(WHERE on_special)::int AS special_listings,COUNT(*) FILTER(WHERE total_terpenes IS NOT NULL)::int AS chemistry_records,percentile_cont(0.5) WITHIN GROUP(ORDER BY price_per_gram) FILTER(WHERE price_per_gram IS NOT NULL) AS median_price_per_gram,MIN(price_per_gram) AS lowest_price_per_gram,AVG(price_per_gram) AS average_price_per_gram,AVG(thc) AS average_thc,MAX(observed_at) AS latest_observation FROM market_price_observations p WHERE "+where,[lat,lng,radius]),
+        pool.query("SELECT date_trunc('day',observed_at)::date AS day,COUNT(*)::int AS observations,AVG(price_per_gram) AS average_price_per_gram,MIN(price_per_gram) AS lowest_price_per_gram,percentile_cont(0.5) WITHIN GROUP(ORDER BY price_per_gram) FILTER(WHERE price_per_gram IS NOT NULL) AS median_price_per_gram FROM market_price_observations p WHERE "+where+" GROUP BY 1 ORDER BY 1",[lat,lng,radius]),
+        pool.query("SELECT COALESCE(t->>'name',t->>'terpene',t->>'title',CASE WHEN jsonb_typeof(t)='string' THEN trim(both '"' from t::text) END) AS name,COUNT(*)::int AS listings FROM market_price_observations p CROSS JOIN LATERAL jsonb_array_elements(COALESCE(p.terpenes,'[]'::jsonb)) t WHERE "+where+" GROUP BY 1 ORDER BY listings DESC LIMIT 8",[lat,lng,radius])
+      ]);
+      res.setHeader('Cache-Control','private, max-age=300');
+      res.json({windowDays:30,generatedAt:new Date().toISOString(),summary:summary.rows[0],trend:trend.rows,topTerpenes:terpenes.rows,methodology:'Historical observations are sourced from retailer menu responses matched to NY OCM retailers. Only snapshots with retailer coordinates and valid package weights contribute to per-gram metrics.'});
+    } catch(e) { console.error('Market intelligence query failed:',e.message);res.status(500).json({error:'Historical market intelligence is temporarily unavailable.'}); }
   });
 
   app.get('/api/market/prices/history', async (req,res) => {
