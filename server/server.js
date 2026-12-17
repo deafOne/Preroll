@@ -144,6 +144,15 @@ async function fetchApiShJson(url,options={}){
   throw error;
  }
 }
+async function saveProviderMenuSnapshot(key,payload){
+ if(!pool)return;
+ await pool.query("INSERT INTO market_provider_menu_cache(cache_key,payload,fetched_at) VALUES($1,$2::jsonb,COALESCE(NULLIF($3,'')::timestamptz,now())) ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at",[key,JSON.stringify(payload),payload.fetched_at||payload.fetchedAt||new Date().toISOString()]);
+}
+async function readProviderMenuSnapshot(key){
+ if(!pool)return null;
+ const q=await pool.query('SELECT payload,fetched_at FROM market_provider_menu_cache WHERE cache_key=$1',[key]);
+ return q.rowCount?{payload:q.rows[0].payload,fetchedAt:q.rows[0].fetched_at}:null;
+}
 async function saveMenuSnapshot(key,payload){
  if(!pool)return;
  await pool.query("INSERT INTO market_menu_cache(cache_key,payload,fetched_at) VALUES($1,$2::jsonb,COALESCE(NULLIF($3,'')::timestamptz,now())) ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at",[key,JSON.stringify(payload),payload.fetchedAt||new Date().toISOString()]);
@@ -243,6 +252,7 @@ async function init(){
  )`);
  await pool.query(`CREATE TABLE IF NOT EXISTS strains( id BIGSERIAL PRIMARY KEY, slug VARCHAR(180) NOT NULL, name VARCHAR(180) NOT NULL, type VARCHAR(20) NOT NULL DEFAULT 'Unknown', source VARCHAR(20) NOT NULL, source_page INTEGER, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(slug,source) )`);
  await pool.query("CREATE TABLE IF NOT EXISTS market_provider_credit_usage(provider VARCHAR(40) NOT NULL,month_start DATE NOT NULL,credits_used INTEGER NOT NULL DEFAULT 0 CHECK(credits_used>=0),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(provider,month_start))");
+ await pool.query("CREATE TABLE IF NOT EXISTS market_provider_menu_cache(cache_key VARCHAR(180) PRIMARY KEY,payload JSONB NOT NULL,fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
  await pool.query("CREATE TABLE IF NOT EXISTS market_menu_cache(cache_key VARCHAR(180) PRIMARY KEY,payload JSONB NOT NULL,fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
  await pool.query('CREATE INDEX IF NOT EXISTS idx_strains_name ON strains(name)');
  await pool.query('CREATE INDEX IF NOT EXISTS idx_strains_source ON strains(source)');
@@ -723,10 +733,20 @@ app.get('/api/market/flower',async(req,res,next)=>{
      return active.some(x=>x.street&&street===x.street&&x.city===city&&x.aliases.some(alias=>alias===name||alias.includes(name)||name.includes(alias)));
     });
     const verified=candidates.slice(0,15);
-    const menus=await Promise.all(verified.map(store=>cached('apish-menu:'+String(store.slug),23*60*60*1000+55*60*1000,async()=>{
-     const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec',fresh:'1',raw:'0'});
-     return fetchApiShJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers,timeoutMs:120000});
-    })));
+    const menus=await Promise.all(verified.map(async store=>{
+     const menuCacheKey='dutchie-menu:'+String(store.slug);
+     const stored=await readProviderMenuSnapshot(menuCacheKey);
+     if(stored&&Date.now()-Date.parse(stored.fetchedAt)<23*60*60*1000+55*60*1000)return stored.payload;
+     try{
+      const result=await cached('apish-menu:'+String(store.slug),23*60*60*1000+55*60*1000,async()=>{
+       const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec',fresh:'1',raw:'0'});
+       const freshMenu=await fetchApiShJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers,timeoutMs:120000});
+       await saveProviderMenuSnapshot(menuCacheKey,freshMenu);
+       return freshMenu;
+      });
+      return result;
+     }catch(error){if(stored)return {...stored.payload,stale:true,fetched_at:stored.fetchedAt};throw error}
+    }));
     const checkedAt=new Date().toISOString(),products=[];
     verified.forEach((store,index)=>{
      const menu=menus[index],license=active.find(x=>{
