@@ -708,7 +708,8 @@ app.get('/api/market/flower',async(req,res,next)=>{
    const data=await cached(cacheKey,3*60*1000,async()=>{
     const headers={'x-api-key':APISH_API_KEY};
     const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'10',page:'1'});
-    searchParams.set('fresh','1');searchParams.set('raw','0');\n    const discovery=await fetchApiShJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers,timeoutMs:120000});
+    searchParams.set('fresh','1');searchParams.set('raw','0');
+    const discovery=await fetchApiShJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers,timeoutMs:120000});
     const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
     const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').filter(w=>w&&!['llc','incorporated','inc','corporation','corp','company','co'].includes(w)).join('');
     const normStreet=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').map(w=>({street:'st',avenue:'ave',drive:'dr',boulevard:'blvd',road:'rd'}[w]||w)).join('');
