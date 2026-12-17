@@ -819,7 +819,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
       menuProvider:String(item.menu_provider||'').slice(0,40),productUrl,
       retailerName:String(retailer.name||'').slice(0,180),address:String(retailer.address||'').slice(0,180),
       city:String(retailer.city||'').slice(0,100),licenseNumber:retailer.licenseNumber,
-      distanceMiles:distanceMiles===null?null:Number(distanceMiles.toFixed(2)),checkedAt
+      distanceMiles:distanceMiles===null?null:Number(distanceMiles.toFixed(2)),retailerLatitude:retailer.lat,retailerLongitude:retailer.lng,checkedAt
      });
     }
    }
