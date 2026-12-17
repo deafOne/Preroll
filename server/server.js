@@ -977,7 +977,7 @@ app.get('/api/site/overview',async(req,res)=>{
    news:{status:newsData?(newsData.stale?'stale':'live'):'unavailable',provider:newsData?.provider||'Public publisher RSS feeds',updatedAt:newsData?.updatedAt||null,feedCount:newsData?.feedCount??null,stale:Boolean(newsData?.stale)},
    strains:{status:dbCounts.strains>0?'database':staticCatalog.error?'unavailable':'static-fallback',provider:'Preroll strain catalog',records:counts.strainCatalog,backupRecords:counts.strainBackup},
    community:{status:pool?'database':'database_unavailable',provider:'Preroll PostgreSQL',posts:counts.forumPosts,reviews:counts.communityReviews},
-   prices:{status:menuConfigured?'provider_configured':'not_configured',provider:APISH_API_KEY?'Dutchie via API.SH':CANNMENUS_API_TOKEN?'CannMenus':'No live menu provider configured',observations:counts.observedPriceRecords,note:menuConfigured?'Menu availability depends on provider coverage and successful responses.':'The public OCM license feed does not publish retail product prices; no substitute prices are generated.'}
+   prices:{status:menuConfigured?'provider_configured':'not_configured',provider:APISH_API_KEY?'Dutchie via API.SH':CANNMENUS_API_TOKEN?'CannMenus':'No live menu provider configured',observations:counts.observedPriceRecords,budget:await apiShBudgetStatus(),refreshPolicy:'Per-retailer persistent cache; minimum 24-hour provider refresh interval; 900-credit monthly safety ceiling.',note:menuConfigured?'Menu availability depends on provider coverage and successful responses.':'The public OCM license feed does not publish retail product prices; no substitute prices are generated.'}
   },
   marketHistory:snapshots,
   methodology:{
