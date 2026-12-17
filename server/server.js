@@ -102,6 +102,63 @@ async function fetchJson(url,options={}){
  if(body.length>12*1024*1024)throw new Error('Upstream response exceeded the size limit');
  return JSON.parse(body);
 }
+
+const apiShLocalUsage=new Map();
+function currentUtcMonth(){const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)).toISOString().slice(0,10)}
+async function reserveApiShCredit(){
+ const month=currentUtcMonth();
+ if(pool){
+  const q=await pool.query("INSERT INTO market_provider_credit_usage(provider,month_start,credits_used) VALUES('api.sh',$1,1) ON CONFLICT(provider,month_start) DO UPDATE SET credits_used=market_provider_credit_usage.credits_used+1,updated_at=now() WHERE market_provider_credit_usage.credits_used<900 RETURNING credits_used",[month]);
+  if(!q.rowCount){const e=new Error('Preroll monthly free-provider safety budget reached');e.code='MENU_PROVIDER_BUDGET_REACHED';throw e}
+  return {month,creditsUsed:q.rows[0].credits_used};
+ }
+ const used=apiShLocalUsage.get(month)||0;
+ if(used>=900){const e=new Error('Preroll monthly free-provider safety budget reached');e.code='MENU_PROVIDER_BUDGET_REACHED';throw e}
+ apiShLocalUsage.set(month,used+1);return {month,creditsUsed:used+1};
+}
+async function releaseApiShCredit(month){
+ if(pool)await pool.query("UPDATE market_provider_credit_usage SET credits_used=GREATEST(0,credits_used-1),updated_at=now() WHERE provider='api.sh' AND month_start=$1",[month]).catch(()=>{});
+ else apiShLocalUsage.set(month,Math.max(0,(apiShLocalUsage.get(month)||1)-1));
+}
+async function fetchApiShJson(url,options={}){
+ const reservation=await reserveApiShCredit();
+ try{
+  const {timeoutMs=120000,...fetchOptions}=options;
+  const response=await fetch(url,{signal:AbortSignal.timeout(timeoutMs),...fetchOptions,headers:{Accept:'application/json',...(fetchOptions.headers||{})}});
+  const body=await response.text();
+  let data={};try{data=body?JSON.parse(body):{}}catch{}
+  if(!response.ok){
+   if(response.status!==404)await releaseApiShCredit(reservation.month);
+   const detail=String(data.error||body||'').slice(0,300).replace(/[\\r\\n]+/g,' ');
+   const e=new Error('API.SH returned HTTP '+response.status+(detail?' — '+detail:''));e.status=response.status;
+   if(response.status===401||response.status===403)e.code='MENU_PROVIDER_AUTH_FAILED';
+   else if(response.status===402)e.code='MENU_PROVIDER_CREDITS_EXHAUSTED';
+   else if(response.status===429||response.status===503)e.code='MENU_PROVIDER_THROTTLED';
+   throw e;
+  }
+  const actual=Number(data.credits_used||response.headers.get('x-credits-used')||1);
+  if(Number.isFinite(actual)&&actual>1&&pool)await pool.query("UPDATE market_provider_credit_usage SET credits_used=credits_used+$3-1,updated_at=now() WHERE provider='api.sh' AND month_start=$1 AND credits_used+$3-1<=900",[reservation.month,'api.sh',actual]).catch(()=>{});
+  return data;
+ }catch(error){
+  if(!error.status)await releaseApiShCredit(reservation.month);
+  throw error;
+ }
+}
+async function saveMenuSnapshot(key,payload){
+ if(!pool)return;
+ await pool.query("INSERT INTO market_menu_cache(cache_key,payload,fetched_at) VALUES($1,$2::jsonb,COALESCE(NULLIF($3,'')::timestamptz,now())) ON CONFLICT(cache_key) DO UPDATE SET payload=EXCLUDED.payload,fetched_at=EXCLUDED.fetched_at",[key,JSON.stringify(payload),payload.fetchedAt||new Date().toISOString()]);
+}
+async function readMenuSnapshot(key){
+ if(!pool)return null;
+ const q=await pool.query('SELECT payload,fetched_at FROM market_menu_cache WHERE cache_key=$1',[key]);
+ return q.rowCount?{payload:q.rows[0].payload,fetchedAt:q.rows[0].fetched_at}:null;
+}
+async function apiShBudgetStatus(){
+ if(!pool)return {creditsUsed:apiShLocalUsage.get(currentUtcMonth())||0,monthlySafetyCap:900};
+ const q=await pool.query("SELECT credits_used FROM market_provider_credit_usage WHERE provider='api.sh' AND month_start=$1",[currentUtcMonth()]);
+ return {creditsUsed:Number(q.rows[0]?.credits_used||0),monthlySafetyCap:900};
+}
+
 function xmlText(v=''){return v.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ').replace(/&#(x[0-9a-f]+|\d+);/gi,(_,n)=>{const code=n.toLowerCase().startsWith('x')?parseInt(n.slice(1),16):parseInt(n,10);return Number.isFinite(code)?String.fromCodePoint(code):''}).replace(/&(amp|quot|apos|lt|gt|nbsp);/gi,(_,n)=>({amp:'&',quot:'"',apos:"'",lt:'<',gt:'>',nbsp:' '}[n.toLowerCase()]||'')).replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim()}
 async function parseRssFeed(url,source){
  const xml=await fetchText(url),items=[],blocks=xml.match(/<(item|entry)\b[\s\S]*?<\/\1>/gi)||[];
@@ -185,6 +242,8 @@ async function init(){
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
  )`);
  await pool.query(`CREATE TABLE IF NOT EXISTS strains( id BIGSERIAL PRIMARY KEY, slug VARCHAR(180) NOT NULL, name VARCHAR(180) NOT NULL, type VARCHAR(20) NOT NULL DEFAULT 'Unknown', source VARCHAR(20) NOT NULL, source_page INTEGER, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(slug,source) )`);
+ await pool.query("CREATE TABLE IF NOT EXISTS market_provider_credit_usage(provider VARCHAR(40) NOT NULL,month_start DATE NOT NULL,credits_used INTEGER NOT NULL DEFAULT 0 CHECK(credits_used>=0),updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),PRIMARY KEY(provider,month_start))");
+ await pool.query("CREATE TABLE IF NOT EXISTS market_menu_cache(cache_key VARCHAR(180) PRIMARY KEY,payload JSONB NOT NULL,fetched_at TIMESTAMPTZ NOT NULL DEFAULT now())");
  await pool.query('CREATE INDEX IF NOT EXISTS idx_strains_name ON strains(name)');
  await pool.query('CREATE INDEX IF NOT EXISTS idx_strains_source ON strains(source)');
  await pool.query(`CREATE TABLE IF NOT EXISTS reviews(
@@ -637,13 +696,19 @@ app.get('/api/market/flower',async(req,res,next)=>{
  const lat=Number(req.query.lat),lng=Number(req.query.lng),radius=Number(req.query.radius||10);
  const query=String(req.query.query||'').trim().slice(0,100);
  if(!Number.isFinite(lat)||lat < -90||lat > 90||!Number.isFinite(lng)||lng < -180||lng > 180||!Number.isFinite(radius)||radius<1||radius>50)return res.status(400).json({error:'Provide valid coordinates and a search radius from 1 to 50 miles.'});
- const cacheKey='flower-menu:'+lat.toFixed(3)+':'+lng.toFixed(3)+':'+radius+':'+query.toLowerCase();
+ const cacheKey='flower-menu:'+lat.toFixed(3)+':'+lng.toFixed(3)+':'+radius;
+ let savedSnapshot=null;
  try{
+  savedSnapshot=await readMenuSnapshot(cacheKey);
+  if(savedSnapshot&&Date.now()-Date.parse(savedSnapshot.fetchedAt)<23*60*60*1000+55*60*1000){
+   res.setHeader('Cache-Control','private, max-age=300');
+   return res.json({...savedSnapshot.payload,cacheState:'fresh-cache',cacheAgeMinutes:Math.max(0,Math.round((Date.now()-Date.parse(savedSnapshot.fetchedAt))/60000)),providerBudget:await apiShBudgetStatus()});
+  }
   if(APISH_API_KEY){
    const data=await cached(cacheKey,3*60*1000,async()=>{
     const headers={'x-api-key':APISH_API_KEY};
     const searchParams=new URLSearchParams({state:'NY',lat:String(lat),lng:String(lng),radius_miles:String(radius),recreational:'true',limit:'10',page:'1'});
-    const discovery=await fetchJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers,timeoutMs:120000});
+    searchParams.set('fresh','1');searchParams.set('raw','0');\n    const discovery=await fetchApiShJson('https://api.api.sh/dutchie/v1/dispensaries?'+searchParams.toString(),{headers,timeoutMs:120000});
     const licenseData=await cached('nylicenses',10*60*1000,getNyLicenses);
     const normName=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').filter(w=>w&&!['llc','incorporated','inc','corporation','corp','company','co'].includes(w)).join('');
     const normStreet=v=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(' ').map(w=>({street:'st',avenue:'ave',drive:'dr',boulevard:'blvd',road:'rd'}[w]||w)).join('');
@@ -657,7 +722,7 @@ app.get('/api/market/flower',async(req,res,next)=>{
      return active.some(x=>x.street&&street===x.street&&x.city===city&&x.aliases.some(alias=>alias===name||alias.includes(name)||name.includes(alias)));
     });
     const verified=candidates.slice(0,10);
-    const menus=await Promise.all(verified.map(store=>cached('apish-menu:'+String(store.slug)+':'+query.toLowerCase(),5*60*1000,async()=>{
+    const menus=await Promise.all(verified.map(store=>cached('apish-menu:'+String(store.slug),23*60*60*1000+55*60*1000,async()=>{
      const menuParams=new URLSearchParams({dispensary:String(store.slug),category:'flower',sort:'price_asc',limit:'50',page:'1',pricing:'rec'});
      if(query)menuParams.set('q',query);
      return fetchJson('https://api.api.sh/dutchie/v1/menu?'+menuParams.toString(),{headers,timeoutMs:120000});
@@ -679,6 +744,21 @@ app.get('/api/market/flower',async(req,res,next)=>{
         weight:String(option.option||'').slice(0,40),price,
         thc:item.thc&&Number.isFinite(Number(item.thc.min))?Number(item.thc.min):null,
         cbd:item.cbd&&Number.isFinite(Number(item.cbd.min))?Number(item.cbd.min):null,
+        thcMax:item.thc&&Number.isFinite(Number(item.thc.max))?Number(item.thc.max):null,
+        cbdMax:item.cbd&&Number.isFinite(Number(item.cbd.max))?Number(item.cbd.max):null,
+        strainType:String(item.strain_type||'').slice(0,40),
+        totalTerpenes:item.total_terpenes!==null&&item.total_terpenes!==undefined&&Number.isFinite(Number(item.total_terpenes))?Number(item.total_terpenes):null,
+        terpenes:Array.isArray(item.terpenes)?item.terpenes.slice(0,12):[],
+        cannabinoids:Array.isArray(item.cannabinoids)?item.cannabinoids.slice(0,18):[],
+        effects:item.effects&&typeof item.effects==='object'?item.effects:{},
+        onSpecial:Boolean(item.on_special||option.special_price!==null&&option.special_price!==undefined),
+        originalPrice:Number.isFinite(Number(option.price))?Number(option.price):null,
+        specialPrice:option.special_price!==null&&option.special_price!==undefined&&Number.isFinite(Number(option.special_price))?Number(option.special_price):null,
+        specials:Array.isArray(item.specials)?item.specials.slice(0,8):[],
+        imageUrl:safeHttpUrl(item.image||(Array.isArray(item.images)?item.images[0]:'')),
+        labResultsUrl:safeHttpUrl(item.lab_results_url),
+        lastMenuUpdatedAt:item.updated_at||null,
+        menuProductId:String(item.id||'').slice(0,100),
         menuProvider:'Dutchie',productUrl,retailerName:String(store.name||license?.name||'').slice(0,180),
         address:String(store.street||store.address||license?.address||'').slice(0,180),
         city:String(store.city||license?.city||'').slice(0,100),licenseNumber:license?.licenseNumber||'',
@@ -691,7 +771,8 @@ app.get('/api/market/flower',async(req,res,next)=>{
     products.sort((a,b)=>a.price-b.price);
     return {provider:'Dutchie public menu via API.SH; retailer name/address matched to active NY OCM license',fetchedAt:checkedAt,retailerCount:verified.length,productCount:products.length,coverage:'Dutchie-powered retailers only',products:products.slice(0,250)};
    });
-   res.setHeader('Cache-Control','private, max-age=180');return res.json(data);
+   await saveMenuSnapshot(cacheKey,data);
+   res.setHeader('Cache-Control','private, max-age=300');return res.json({...data,cacheState:'refreshed',providerBudget:await apiShBudgetStatus()});
   }
   const data=await cached(cacheKey,3*60*1000,async()=>{
    const headers={'X-Token':CANNMENUS_API_TOKEN};
@@ -743,11 +824,17 @@ app.get('/api/market/flower',async(req,res,next)=>{
    products.sort((a,b)=>a.price-b.price);
    return {provider:'CannMenus menu data; active license matched against NY OCM',fetchedAt:checkedAt,retailerCount:verifiedRetailers.size,productCount:products.length,products:products.slice(0,200)};
   });
-  res.setHeader('Cache-Control','private, max-age=180');res.json(data);
+  await saveMenuSnapshot(cacheKey,data);
+  res.setHeader('Cache-Control','private, max-age=300');res.json({...data,cacheState:'refreshed'});
  }catch(error){
   console.error('Flower menu comparison failed:',error.message);
-  const authFailure=/HTTP 401|HTTP 403/.test(error.message);
-  res.status(authFailure?503:502).json({code:authFailure?'MENU_PROVIDER_AUTH_FAILED':'MENU_PROVIDER_UNAVAILABLE',error:authFailure?'The live menu provider rejected the API key. Check that APISH_API_KEY is current and active in Render.':'Live flower menu data is temporarily unavailable.'});
+  if(savedSnapshot){
+   res.setHeader('Cache-Control','private, max-age=120');
+   return res.json({...savedSnapshot.payload,stale:true,cacheState:'stale-fallback',fetchedAt:savedSnapshot.fetchedAt,warning:'Provider refresh was unavailable; showing the last verified retailer menu snapshot.'});
+  }
+  const code=error.code||(/HTTP 401|HTTP 403/.test(error.message)?'MENU_PROVIDER_AUTH_FAILED':'MENU_PROVIDER_UNAVAILABLE');
+  const status=code==='MENU_PROVIDER_BUDGET_REACHED'||code==='MENU_PROVIDER_CREDITS_EXHAUSTED'?429:code==='MENU_PROVIDER_AUTH_FAILED'?503:502;
+  res.status(status).json({code,error:code==='MENU_PROVIDER_BUDGET_REACHED'?'Preroll reached its protected monthly free-provider budget. Existing saved menus remain available where previously cached.':code==='MENU_PROVIDER_CREDITS_EXHAUSTED'?'The provider reports no remaining credits for this month.':'MENU_PROVIDER_AUTH_FAILED'===code?'The live menu provider rejected the API key. Check that APISH_API_KEY is current and active in Render.':'Live flower menu data is temporarily unavailable.'});
  }
 });
 app.post('/api/dispensaries/claims',rateLimitAuth,async(req,res,next)=>{
