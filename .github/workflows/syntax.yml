@@ -29,3 +29,30 @@ jobs:
         run: node scripts/validate-guide-catalog.js
       - name: Check local HTML links and assets
         run: node scripts/check-site-integrity.js
+      - name: Smoke-test deployed Dr Terpenstein API
+        run: |
+          node <<'NODE'
+          const base = 'https://preroll-v2wf.onrender.com';
+          const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+          let status;
+          for (let attempt = 0; attempt < 18; attempt++) {
+            try {
+              const response = await fetch(base + '/api/terpenstein/status', { signal: AbortSignal.timeout(10000) });
+              if (response.ok) { status = await response.json(); break; }
+            } catch {}
+            await wait(5000);
+          }
+          if (!status || status.agent !== 'Dr. Terpenstein') throw new Error('Deployed Dr Terpenstein status endpoint did not become healthy');
+          const response = await fetch(base + '/api/terpenstein/ask', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({ question: 'What is a certificate of analysis (COA), and how should I verify that it matches a product batch?' }),
+            signal: AbortSignal.timeout(35000)
+          });
+          const result = await response.json();
+          if (!response.ok || !result.ok || !result.answer || !Array.isArray(result.sources) || !result.sources.length) {
+            throw new Error('Dr Terpenstein answer smoke test failed: ' + JSON.stringify(result));
+          }
+          console.log('Dr Terpenstein API smoke test passed:', result.mode, result.sources.length, 'sources');
+          NODE
+
