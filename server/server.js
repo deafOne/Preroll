@@ -195,18 +195,23 @@ async function parseRssFeed(url,source){
 let lastGoodNews=null;
 async function getCannabisNews(){
  const feeds=[
-  ['https://www.marijuanamoment.net/feed/','Marijuana Moment'],
-  ['https://cannabiswire.com/feed/','Cannabis Wire'],
-  ['https://cannabisindustryjournal.com/feed/','Cannabis Industry Journal'],
-  ['https://mjbizdaily.com/feed/','MJBizDaily'],
-  ['https://cannabis.ny.gov/news.xml','New York Office of Cannabis Management']
+  {url:'https://www.marijuanamoment.net/feed/',source:'Marijuana Moment',focus:'Policy & legislation',tier:'Independent reporting'},
+  {url:'https://cannabiswire.com/feed/',source:'Cannabis Wire',focus:'Policy & regulation',tier:'Specialist newsroom'},
+  {url:'https://cannabisindustryjournal.com/feed/',source:'Cannabis Industry Journal',focus:'Operations & technology',tier:'Trade publication'},
+  {url:'https://mjbizdaily.com/feed/',source:'MJBizDaily',focus:'Business & markets',tier:'Industry newsroom'},
+  {url:'https://cannabis.ny.gov/news.xml',source:'New York Office of Cannabis Management',focus:'Official New York notices',tier:'Primary government source'},
+  {url:'https://www.cannabisbusinesstimes.com/feed/',source:'Cannabis Business Times',focus:'Cultivation & licensed business',tier:'Trade publication'},
+  {url:'https://ganjapreneur.com/feed/',source:'Ganjapreneur',focus:'Business & policy',tier:'Cannabis business journal'},
+  {url:'https://hempindustrydaily.com/feed/',source:'Hemp Industry Daily',focus:'Hemp & cannabinoid regulation',tier:'Industry newsroom'},
+  {url:'https://norml.org/blog/feed/',source:'NORML',focus:'Law reform & legal updates',tier:'Policy organization'},
+  {url:'https://cannabisnow.com/feed/',source:'Cannabis Now',focus:'Culture & industry',tier:'Cannabis publication'}
  ];
- const results=await Promise.allSettled(feeds.map(([url,source])=>parseRssFeed(url,source)));
+ const results=await Promise.allSettled(feeds.map(feed=>parseRssFeed(feed.url,feed.source)));
  const now=Date.now(),maxAge=30*24*60*60*1000,seen=new Set();
  const articles=results.flatMap(r=>r.status==='fulfilled'?r.value:[]).filter(a=>{
   let parsed;try{parsed=new URL(a.url)}catch{return false}
-  const feed=feeds.find(([,name])=>name===a.source);
-  const host=new URL(feed[0]).hostname;
+  const feed=feeds.find(item=>item.source===a.source);
+  const host=new URL(feed.url).hostname;
   const age=now-Date.parse(a.publishedAt);
   if(parsed.protocol!=='https:'||!(parsed.hostname===host||parsed.hostname.endsWith('.'+host)))return false;
   if(!Number.isFinite(age)||age < -24*60*60*1000||age>maxAge)return false;
@@ -217,12 +222,13 @@ async function getCannabisNews(){
   seen.add(key);seen.add(titleKey);return true;
  }).sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).slice(0,18);
  if(articles.length){
-  lastGoodNews={provider:'Verified publisher RSS feeds',configured:true,requiresSignup:false,updatedAt:new Date().toISOString(),stale:false,feedCount:results.filter(r=>r.status==='fulfilled').length,articles};
+  const publishers=feeds.map((feed,index)=>({name:feed.source,focus:feed.focus,tier:feed.tier,url:new URL(feed.url).origin,live:results[index].status==='fulfilled',storyCount:articles.filter(a=>a.source===feed.source).length}));
+  lastGoodNews={provider:'Verified publisher RSS feeds',configured:true,requiresSignup:false,updatedAt:new Date().toISOString(),stale:false,feedCount:publishers.filter(p=>p.live).length,publishers,articles};
   return lastGoodNews;
  }
  if(lastGoodNews){
   const stillCurrent=lastGoodNews.articles.filter(a=>now-Date.parse(a.publishedAt)<=maxAge);
-  if(stillCurrent.length)return {...lastGoodNews,articles:stillCurrent,stale:true,warning:'Live publishers could not be reached; showing the last verified feed snapshot.'};
+  if(stillCurrent.length)return {...lastGoodNews,articles:stillCurrent,publishers:lastGoodNews.publishers.map(p=>({...p,live:false})),stale:true,warning:'Live publishers could not be reached; showing the last verified feed snapshot.'};
  }
  throw new Error('No recent, dated articles were returned by the configured publishers');
 }
