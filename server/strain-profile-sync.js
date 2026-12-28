@@ -591,7 +591,7 @@ async function saveProfile(name, key, catalogItem) {
         OR (status='error' AND (attempted_at IS NULL OR attempted_at < now() - interval '6 hours'))
         OR (status='not_found' AND (attempted_at IS NULL OR attempted_at < now() - interval '30 days'))
         OR (status='partial' AND (attempted_at IS NULL OR attempted_at < now() - interval '7 days'))
-      ORDER BY CASE status WHEN 'partial' THEN 0 WHEN 'pending' THEN 1 WHEN 'error' THEN 2 ELSE 3 END,
+      ORDER BY
         CASE lower(strain_name)
           WHEN 'blue dream' THEN 0 WHEN 'og kush' THEN 1 WHEN 'sour diesel' THEN 2
           WHEN 'girl scout cookies' THEN 3 WHEN 'granddaddy purple' THEN 4
@@ -603,6 +603,7 @@ async function saveProfile(name, key, catalogItem) {
           WHEN 'purple punch' THEN 16 WHEN 'runtz' THEN 17
           WHEN 'do si dos' THEN 18 WHEN 'chemdawg' THEN 19
           ELSE 100 END,
+        CASE status WHEN 'partial' THEN 0 WHEN 'pending' THEN 1 WHEN 'error' THEN 2 ELSE 3 END,
         CASE WHEN strain_name ~ '^[0-9]' THEN 1 ELSE 0 END,
         length(strain_name), strain_name
       LIMIT $1
@@ -676,6 +677,7 @@ async function saveProfile(name, key, catalogItem) {
       queueTotal: total.rows[0].count,
       completeProfiles: completeProfiles.rows[0].count,
       processedThisRun: batch.rows.length,
+      processedNames: batch.rows.map(row => row.strain_name),
       thisRun: { complete, partial, errors },
       progress: progress.rows
     }));
