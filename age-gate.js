@@ -59,6 +59,16 @@
     script.dataset.prTerpensteinWidget = 'true';
     document.head.appendChild(script);
   }
+  function loadPrerollAnalytics(){
+    if (document.querySelector('script[data-pr-analytics]')) return;
+    var current = document.currentScript && document.currentScript.src;
+    var script = document.createElement('script');
+    script.src = new URL('analytics.js', current || window.location.href).href;
+    script.async = true;
+    script.dataset.prAnalytics = 'true';
+    document.head.appendChild(script);
+  }
+  loadPrerollAnalytics();
   loadTerpensteinWidget();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initAgeGate, { once: true });
