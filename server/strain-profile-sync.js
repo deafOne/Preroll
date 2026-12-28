@@ -380,7 +380,7 @@ async function saveProfile(name, key, catalogItem) {
   const cbdNumbers = numericValues(cbd);
   if (!cbdNumbers.length && !/\btrace\b/i.test(JSON.stringify(cbd))) missing.push('numeric CBD or documented trace value');
   if (cbdNumbers.some(value => value > 40 || value < 0)) missing.push('plausible flower CBD range');
-  const terpeneText = displayValue(terpenes).toLowerCase();
+  const terpeneText = JSON.stringify(terpenes || '').toLowerCase();
   if (!/\b(myrcene|limonene|caryophyllene|pinene|linalool|humulene|terpinolene|ocimene|bisabolol|farnesene|nerolidol|geraniol|guaiol|borneol|valencene|terpineol|camphene|eucalyptol|sabinene|cedrene)\b/i.test(terpeneText)) {
     missing.push('recognized strain terpene profile');
   }
