@@ -362,10 +362,10 @@ async function saveProfile(name, key, catalogItem) {
   // explicitly marked "supported" by the source's field-level evidence.
   const evidence = item.evidence || item.evidence_status || null;
   const requiredEvidence = [
-    ['THC', ['thc','total thc','thc content']],
-    ['CBD', ['cbd','total cbd','cbd content']],
-    ['terpene profile', ['terpenes','terpene profile','dominant terpenes']],
-    ['description', ['description','strain description','cultivar description']]
+    ['THC', ['thc','total thc','thc content','thc percentage','thc range']],
+    ['CBD', ['cbd','total cbd','cbd content','cbd percentage','cbd range']],
+    ['terpene profile', ['terpenes','terpene','terpene profile','dominant terpenes','terpene composition']],
+    ['description', ['description','strain description','cultivar description','profile description','cultivar overview']]
   ];
   for (const [label, aliases] of requiredEvidence) {
     const state = evidenceState(evidence, aliases);
