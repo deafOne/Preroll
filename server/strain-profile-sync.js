@@ -29,16 +29,29 @@ function normalizeName(value = '') {
 function rowsFrom(payload) {
   if (Array.isArray(payload)) return payload;
   if (!payload || typeof payload !== 'object') return [];
-  for (const key of ['strains', 'results', 'data', 'items', 'records']) {
+  const collections = ['strains', 'results', 'data', 'items', 'records', 'matches', 'posts', 'hits', 'entries', 'cultivars'];
+  for (const key of collections) {
     const value = payload[key];
     if (Array.isArray(value)) return value;
     if (value && typeof value === 'object') {
-      for (const nested of ['strains', 'results', 'items', 'records']) {
+      for (const nested of collections) {
         if (Array.isArray(value[nested])) return value[nested];
       }
     }
   }
-  return payload.name || payload.display_title || payload.slug ? [payload] : [];
+  return payload.name || payload.display_title || payload.slug || payload.strain_name ? [payload] : [];
+}
+
+function hasRecognizedRowsContainer(payload) {
+  if (!payload || typeof payload !== 'object') return false;
+  if (Array.isArray(payload)) return true;
+  const collections = ['strains', 'results', 'data', 'items', 'records', 'matches', 'posts', 'hits', 'entries', 'cultivars'];
+  for (const key of collections) {
+    const value = payload[key];
+    if (Array.isArray(value)) return true;
+    if (value && typeof value === 'object' && hasRecognizedRowsContainer(value)) return true;
+  }
+  return false;
 }
 function first(item, keys) {
   for (const key of keys) {
@@ -219,12 +232,14 @@ function plainText(value='') {
     .replace(/\s+/g, ' ').trim();
 }
 function recordName(item) {
-  const direct = first(item, ['name','display_title']);
+  const direct = first(item, ['name','display_title','strain_name','cultivar_name','post_title','label']);
   if (typeof direct === 'string') return direct.trim();
-  if (direct && typeof direct === 'object') return String(direct.rendered || direct.value || '').trim();
+  if (direct && typeof direct === 'object') return String(direct.rendered || direct.raw || direct.value || direct.text || '').trim();
   const title = item && item.title;
   if (typeof title === 'string') return title.trim();
-  if (title && typeof title === 'object') return String(title.rendered || title.raw || '').trim();
+  if (title && typeof title === 'object') return String(title.rendered || title.raw || title.value || title.text || '').trim();
+  const nested = item && (item.strain || item.cultivar);
+  if (nested && typeof nested === 'object') return String(nested.name || nested.title || '').trim();
   return '';
 }
 function recordFrom(payload) {
@@ -529,9 +544,28 @@ async function saveProfile(name, key, catalogItem) {
         const candidates = rowsFrom(searchResult.payload);
         const item = candidates.find(candidate =>
           normalizeName(recordName(candidate)) === row.name_key &&
-          Boolean(candidate.slug || candidate.id)
+          Boolean(candidate.slug || candidate.id || candidate.post_name)
         );
         if (!item) {
+          const recognizedResponse = hasRecognizedRowsContainer(searchResult.payload);
+          if (!recognizedResponse) {
+            const keys = searchResult.payload && typeof searchResult.payload === 'object'
+              ? Object.keys(searchResult.payload).slice(0, 20) : [];
+            console.warn('[strain-profile] Unrecognized StrainAPI search response; keeping item retryable.', JSON.stringify({
+              strain: row.strain_name, responseType: Array.isArray(searchResult.payload) ? 'array' : typeof searchResult.payload,
+              responseKeys: keys
+            }));
+            await pool.query(
+              "UPDATE strain_profile_lookup SET status='error',attempted_at=now(),last_error=$2,updated_at=now() WHERE name_key=$1",
+              [row.name_key, 'Unrecognized StrainAPI search response; retry after provider/schema verification.']
+            );
+            errors++;
+            continue;
+          }
+          console.warn('[strain-profile] No exact-name provider match.', JSON.stringify({
+            strain: row.strain_name, candidateCount: candidates.length,
+            candidateNames: candidates.slice(0, 5).map(recordName).filter(Boolean)
+          }));
           await pool.query(
             "UPDATE strain_profile_lookup SET status='not_found',attempted_at=now(),last_error='No exact-name result from individual StrainAPI search.',updated_at=now() WHERE name_key=$1",
             [row.name_key]
