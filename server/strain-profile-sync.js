@@ -406,6 +406,7 @@ async function saveProfile(name, key, catalogItem) {
     if (known.has(field) || /html|script|style/i.test(field)) continue;
     if (hasValue(value)) additionalFields[field] = value;
   }
+  additionalFields.evidenceVerified = missing.length === 0;
 
   await pool.query(`
     INSERT INTO strain_profiles
@@ -473,6 +474,7 @@ async function saveProfile(name, key, catalogItem) {
             AND p.description IS NOT NULL AND length(trim(p.description))>=20
             AND p.image_url IS NOT NULL AND p.image_page_url IS NOT NULL
             AND p.image_license IS NOT NULL AND p.source_url IS NOT NULL
+            AND p.additional_fields->>'evidenceVerified'='true'
         )
     `);
 
