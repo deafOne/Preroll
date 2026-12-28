@@ -584,6 +584,19 @@ async function saveProfile(name, key, catalogItem) {
         AND last_error IS DISTINCT FROM 'No exact-name record in the complete StrainAPI catalog.'
     `);
 
+    // Force canonical test strains to the front of the verification queue even if
+    // an earlier fuzzy-search run left them in a recent error/partial state.
+    await pool.query(`
+      UPDATE strain_profile_lookup
+      SET status='pending',attempted_at=NULL,last_error=NULL,updated_at=now()
+      WHERE lower(strain_name)=ANY($1::text[]) AND status <> 'complete'
+    `, [[
+      'blue dream','og kush','sour diesel','girl scout cookies','granddaddy purple',
+      'gelato','gorilla glue','white widow','jack herer','northern lights',
+      'wedding cake','gelato 41','zkittlez','gorilla glue 4','pineapple express',
+      'green crack','purple punch','runtz','do si dos','chemdawg'
+    ]]);
+
     const batch = await pool.query(`
       SELECT name_key,strain_name
       FROM strain_profile_lookup
