@@ -519,6 +519,7 @@ app.get('/api/strains/published',async(req,res)=>{
    AND p.terpenes IS NOT NULL AND p.description IS NOT NULL AND length(trim(p.description))>=20
    AND p.image_url IS NOT NULL AND p.image_page_url IS NOT NULL
    AND p.image_license IS NOT NULL AND p.source_url IS NOT NULL
+   AND p.additional_fields->>'evidenceVerified'='true'
   `;
   const [countResult,rowsResult,queueResult]=await Promise.all([
    pool.query(`SELECT COUNT(DISTINCT lower(s.name))::int AS count
