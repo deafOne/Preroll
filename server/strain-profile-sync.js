@@ -276,6 +276,13 @@ async function seedQueue() {
     if (key && name && !names.has(key)) names.set(key, name);
   }
 
+  // Keep canonical provider-confirmed test cultivars in the queue even if a legacy
+  // source catalog omitted them; their public profiles still require the full evidence gate.
+  for (const name of ['Blue Dream', 'Northern Lights']) {
+    const key = normalizeName(name);
+    if (key && !names.has(key)) names.set(key, name);
+  }
+
   const entries = [...names.entries()];
   for (let offset = 0; offset < entries.length; offset += 200) {
     const batch = entries.slice(offset, offset + 200);
