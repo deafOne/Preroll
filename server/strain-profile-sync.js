@@ -562,6 +562,7 @@ async function saveProfile(name, key, catalogItem) {
       WHERE thc IS NOT NULL AND cbd IS NOT NULL AND terpenes IS NOT NULL
         AND description IS NOT NULL AND image_url IS NOT NULL
         AND image_page_url IS NOT NULL AND image_license IS NOT NULL AND source_url IS NOT NULL
+        AND additional_fields->>'evidenceVerified'='true'
     `);
 
     console.log(JSON.stringify({
