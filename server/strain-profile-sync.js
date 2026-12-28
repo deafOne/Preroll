@@ -17,7 +17,7 @@ const pool = new Pool({
 
 const API = 'https://www.strainapi.com/wp-json/strainapi/v1';
 const REQUEST_GAP_MS = 10000;
-const BATCH_SIZE = Math.max(1, Math.min(40, Number(process.env.STRAIN_PROFILE_BATCH_SIZE) || 40));
+const BATCH_SIZE = Math.max(1, Math.min(40, Number(process.env.STRAIN_PROFILE_BATCH_SIZE) || 10));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let lastRequestAt = 0;
 
@@ -107,37 +107,85 @@ async function fetchJson(url) {
 }
 
 async function loadProviderCatalog() {
+  const state = await pool.query(`
+    SELECT complete,records,pages,total_pages
+    FROM strain_provider_catalog_state
+    WHERE singleton=true AND synced_at > now() - interval '24 hours'
+  `);
+  if (state.rowCount && state.rows[0].complete) {
+    const cached = await pool.query('SELECT name_key,provider_record FROM strain_provider_catalog');
+    const items = new Map(cached.rows.map(row => [row.name_key, row.provider_record]));
+    console.log(JSON.stringify({
+      event: 'strain_provider_catalog_cache_hit',
+      records: items.size,
+      pages: state.rows[0].pages,
+      totalPages: state.rows[0].total_pages
+    }));
+    return { items, complete: true, pages: state.rows[0].pages, totalPages: state.rows[0].total_pages };
+  }
+
   const firstPage = await fetchJson(API + '/strains?per_page=100&page=1');
   const firstRows = rowsFrom(firstPage.payload);
   if (!firstRows.length) throw new Error('StrainAPI returned an empty or unrecognized strain catalog.');
 
-  const pages = Math.max(1, Math.min(50, firstPage.totalPages || 1));
-  const all = new Map();
+  const totalPages = Math.max(1, firstPage.totalPages || 1);
+  const maxPages = Math.min(50, totalPages);
+  const items = new Map();
 
-  for (const item of firstRows) {
-    const name = String(item.name || item.display_title || item.title || '').trim();
-    const key = normalizeName(name);
-    if (key && item.slug) all.set(key, item);
-  }
-
-  for (let page = 2; page <= pages; page++) {
-    const result = await fetchJson(API + '/strains?per_page=100&page=' + page);
-    const rows = rowsFrom(result.payload);
+  async function storeRows(rows) {
+    const valid = [];
     for (const item of rows) {
-      const name = String(item.name || item.display_title || item.title || '').trim();
+      const name = recordName(item);
       const key = normalizeName(name);
-      if (key && item.slug) all.set(key, item);
+      if (key && (item.slug || item.id || item.post_name)) {
+        items.set(key, item);
+        valid.push([key, name, JSON.stringify(item)]);
+      }
+    }
+    for (let offset = 0; offset < valid.length; offset += 100) {
+      const batch = valid.slice(offset, offset + 100);
+      const params = [];
+      const values = [];
+      for (const [key, name, record] of batch) {
+        const n = params.length;
+        params.push(key, name, record);
+        values.push('($' + (n + 1) + ',$' + (n + 2) + ',$' + (n + 3) + '::jsonb)');
+      }
+      if (values.length) {
+        await pool.query(
+          'INSERT INTO strain_provider_catalog(name_key,strain_name,provider_record) VALUES ' +
+          values.join(',') +
+          ' ON CONFLICT(name_key) DO UPDATE SET strain_name=EXCLUDED.strain_name,provider_record=EXCLUDED.provider_record,synced_at=now()',
+          params
+        );
+      }
     }
   }
 
-  if (!all.size) throw new Error('StrainAPI catalog contained no usable named records.');
+  await storeRows(firstRows);
+  for (let page = 2; page <= maxPages; page++) {
+    const result = await fetchJson(API + '/strains?per_page=100&page=' + page);
+    await storeRows(rowsFrom(result.payload));
+  }
+
+  const complete = maxPages === totalPages;
+  await pool.query(`
+    INSERT INTO strain_provider_catalog_state(singleton,synced_at,complete,records,pages,total_pages)
+    VALUES(true,now(),$1,$2,$3,$4)
+    ON CONFLICT(singleton) DO UPDATE SET
+      synced_at=EXCLUDED.synced_at,complete=EXCLUDED.complete,
+      records=EXCLUDED.records,pages=EXCLUDED.pages,total_pages=EXCLUDED.total_pages
+  `, [complete, items.size, maxPages, totalPages]);
+
   console.log(JSON.stringify({
     event: 'strain_provider_catalog_loaded',
     provider: 'StrainAPI',
-    records: all.size,
-    pages
+    records: items.size,
+    pages: maxPages,
+    totalPages,
+    complete
   }));
-  return all;
+  return { items, complete, pages: maxPages, totalPages };
 }
 
 async function ensureTables() {
@@ -185,6 +233,24 @@ async function ensureTables() {
   await pool.query(
     'CREATE INDEX IF NOT EXISTS idx_strain_profile_lookup_status ON strain_profile_lookup(status, attempted_at)'
   );
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS strain_provider_catalog (
+      name_key TEXT PRIMARY KEY,
+      strain_name VARCHAR(180) NOT NULL,
+      provider_record JSONB NOT NULL,
+      synced_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS strain_provider_catalog_state (
+      singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+      synced_at TIMESTAMPTZ NOT NULL,
+      complete BOOLEAN NOT NULL,
+      records INTEGER NOT NULL,
+      pages INTEGER NOT NULL,
+      total_pages INTEGER NOT NULL
+    )
+  `);
 }
 
 async function seedQueue() {
@@ -535,39 +601,24 @@ async function saveProfile(name, key, catalogItem) {
       LIMIT $1
     `, [BATCH_SIZE]);
 
+    const providerCatalog = await loadProviderCatalog();
     let complete = 0, partial = 0, errors = 0, matched = 0, searched = 0;
     for (const row of batch.rows) {
       try {
-        // One individual search per strain; accept only an exact normalized name match.
-        const searchResult = await fetchJson(API + '/search?q=' + encodeURIComponent(row.strain_name));
+        // Match against the provider's complete paginated catalog, not its fuzzy search endpoint.
         searched++;
-        const candidates = rowsFrom(searchResult.payload);
-        const item = candidates.find(candidate =>
-          normalizeName(recordName(candidate)) === row.name_key &&
-          Boolean(candidate.slug || candidate.id || candidate.post_name)
-        );
+        const item = providerCatalog.items.get(row.name_key);
         if (!item) {
-          const recognizedResponse = hasRecognizedRowsContainer(searchResult.payload);
-          if (!recognizedResponse) {
-            const keys = searchResult.payload && typeof searchResult.payload === 'object'
-              ? Object.keys(searchResult.payload).slice(0, 20) : [];
-            console.warn('[strain-profile] Unrecognized StrainAPI search response; keeping item retryable.', JSON.stringify({
-              strain: row.strain_name, responseType: Array.isArray(searchResult.payload) ? 'array' : typeof searchResult.payload,
-              responseKeys: keys
-            }));
+          if (!providerCatalog.complete) {
             await pool.query(
               "UPDATE strain_profile_lookup SET status='error',attempted_at=now(),last_error=$2,updated_at=now() WHERE name_key=$1",
-              [row.name_key, 'Unrecognized StrainAPI search response; retry after provider/schema verification.']
+              [row.name_key, 'Provider catalog scan was capped before all pages were checked; retry after catalog refresh.']
             );
             errors++;
             continue;
           }
-          console.warn('[strain-profile] No exact-name provider match.', JSON.stringify({
-            strain: row.strain_name, candidateCount: candidates.length,
-            candidateNames: candidates.slice(0, 5).map(recordName).filter(Boolean)
-          }));
           await pool.query(
-            "UPDATE strain_profile_lookup SET status='not_found',attempted_at=now(),last_error='No exact-name result from individual StrainAPI search.',updated_at=now() WHERE name_key=$1",
+            "UPDATE strain_profile_lookup SET status='not_found',attempted_at=now(),last_error='No exact-name record in the complete StrainAPI catalog.',updated_at=now() WHERE name_key=$1",
             [row.name_key]
           );
           continue;
@@ -610,7 +661,10 @@ async function saveProfile(name, key, catalogItem) {
 
     console.log(JSON.stringify({
       event: 'strain_profile_sync_complete',
-      individualSearches: searched,
+      providerCatalogLookups: searched,
+      providerCatalogComplete: providerCatalog.complete,
+      providerCatalogPages: providerCatalog.pages,
+      providerCatalogTotalPages: providerCatalog.totalPages,
       exactMatches: matched,
       queueTotal: total.rows[0].count,
       completeProfiles: completeProfiles.rows[0].count,
