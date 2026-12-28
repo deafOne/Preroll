@@ -481,6 +481,9 @@ async function saveProfile(name, key, catalogItem) {
             AND p.image_url IS NOT NULL AND p.image_page_url IS NOT NULL
             AND p.image_license IS NOT NULL AND p.source_url IS NOT NULL
             AND p.additional_fields->>'evidenceVerified'='true'
+            AND p.thc::text ~ '[0-9]'
+            AND (p.cbd::text ~ '[0-9]' OR p.cbd::text ~* 'trace')
+            AND p.terpenes::text ~* '(myrcene|limonene|caryophyllene|pinene|linalool|humulene|terpinolene|ocimene|bisabolol|farnesene|nerolidol|geraniol|guaiol|borneol|valencene|terpineol|camphene|eucalyptol|sabinene|cedrene)'
         )
     `);
 
