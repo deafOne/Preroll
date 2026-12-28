@@ -484,12 +484,10 @@ async function saveProfile(name, key, catalogItem) {
 
   let photo = null;
   if (!missing.length) {
+    // A licensed, exact-name image is attached when available, but its absence
+    // no longer blocks an otherwise source-verified chemistry profile.
     photo = await findLicensedCommonsImage(name);
-    if (!photo) missing.push('strain-matched, openly licensed photograph');
-    else if (!await imageIsReachable(photo.imageUrl)) {
-      photo = null;
-      missing.push('reachable strain photograph');
-    }
+    if (photo && !await imageIsReachable(photo.imageUrl)) photo = null;
   }
 
   const additionalFields = {};
