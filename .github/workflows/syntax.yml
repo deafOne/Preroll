@@ -76,7 +76,7 @@ jobs:
                 p.thc !== null && p.thc !== undefined &&
                 p.cbd !== null && p.cbd !== undefined &&
                 p.terpenes && p.imageUrl && p.imagePageUrl &&
-                p.imageLicense && p.sourceUrl;
+                p.imageLicense && p.sourceUrl && p.additionalFields?.evidenceVerified === true;
               if (!complete) throw new Error('Incomplete strain escaped publication gate: ' + row.name);
             }
             const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
