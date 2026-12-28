@@ -568,13 +568,14 @@ async function saveProfile(name, key, catalogItem) {
         )
     `);
 
-    // Earlier "not_found" rows came from a bulk-index comparison, not an individual search.
-    // Requeue those once so every catalog name receives its own exact-name search request.
+    // Earlier "not_found" rows came from StrainAPI's fuzzy search endpoint, which
+    // returned unrelated suggestions. Recheck those rows against the complete exact-name
+    // provider catalog; preserve records already checked against that complete catalog.
     await pool.query(`
       UPDATE strain_profile_lookup
       SET status='pending',attempted_at=NULL,last_error=NULL,updated_at=now()
       WHERE status='not_found'
-        AND last_error IS DISTINCT FROM 'No exact-name result from individual StrainAPI search.'
+        AND last_error IS DISTINCT FROM 'No exact-name record in the complete StrainAPI catalog.'
     `);
 
     const batch = await pool.query(`
