@@ -177,13 +177,16 @@ async function loadProviderCatalog() {
       records=EXCLUDED.records,pages=EXCLUDED.pages,total_pages=EXCLUDED.total_pages
   `, [complete, items.size, maxPages, totalPages]);
 
+  const knownNames = ['Blue Dream','OG Kush','Sour Diesel','Girl Scout Cookies','Gelato','Northern Lights'];
   console.log(JSON.stringify({
     event: 'strain_provider_catalog_loaded',
     provider: 'StrainAPI',
     records: items.size,
     pages: maxPages,
     totalPages,
-    complete
+    complete,
+    knownNameCoverage: knownNames.map(name => ({ name, exactMatch: items.has(normalizeName(name)) })),
+    sampleNames: [...items.values()].slice(0, 8).map(recordName)
   }));
   return { items, complete, pages: maxPages, totalPages };
 }
