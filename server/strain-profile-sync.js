@@ -243,6 +243,46 @@ function safeUrl(value) {
   try { const url = new URL(String(value || '')); return ['http:','https:'].includes(url.protocol) ? url.href : ''; }
   catch { return ''; }
 }
+
+function evidenceState(evidence, aliases) {
+  const targets = new Set(aliases.map(normalizeName));
+  const states = [];
+  const stateFrom = value => {
+    if (typeof value === 'string') return value;
+    if (!value || typeof value !== 'object') return '';
+    return String(first(value, ['status','state','evidence_status','confidence']) || '');
+  };
+  function visit(node) {
+    if (Array.isArray(node)) { for (const item of node) visit(item); return; }
+    if (!node || typeof node !== 'object') return;
+    const label = first(node, ['field','name','attribute','key','property','claim']);
+    const state = stateFrom(node);
+    if (label && targets.has(normalizeName(label)) && state) states.push(state.toLowerCase().replace(/[ -]+/g, '_'));
+    for (const [key, value] of Object.entries(node)) {
+      if (targets.has(normalizeName(key))) {
+        const direct = stateFrom(value);
+        if (direct) states.push(direct.toLowerCase().replace(/[ -]+/g, '_'));
+      }
+      visit(value);
+    }
+  }
+  visit(evidence);
+  const unique = [...new Set(states)];
+  if (unique.includes('disputed')) return 'disputed';
+  if (unique.includes('insufficient_data') || unique.includes('insufficient')) return 'insufficient_data';
+  if (unique.includes('reported')) return 'reported';
+  return unique.length && unique.every(value => value === 'supported') ? 'supported' : 'unverified';
+}
+function numericValues(value, out = []) {
+  if (typeof value === 'number' && Number.isFinite(value)) out.push(value);
+  else if (Array.isArray(value)) value.forEach(item => numericValues(item, out));
+  else if (value && typeof value === 'object') Object.values(value).forEach(item => numericValues(item, out));
+  else if (typeof value === 'string') {
+    const matches = value.match(/(?:^|[^a-z])(?:\d+\.?\d*|\.\d+)(?=\s*%?)/gi) || [];
+    matches.forEach(match => { const n = Number(match); if (Number.isFinite(n)) out.push(n); });
+  }
+  return out;
+}
 async function findLicensedCommonsImage(name) {
   const params = new URLSearchParams({
     action: 'query', generator: 'search',
@@ -255,15 +295,20 @@ async function findLicensedCommonsImage(name) {
   const pages = Object.values(result.payload?.query?.pages || {});
   for (const page of pages) {
     const title = String(page.title || '').replace(/^File:/i, '');
-    if (!normalizeName(title).includes(needle)) continue;
     const info = page.imageinfo?.[0] || {};
     const meta = info.extmetadata || {};
+    const imageDescription = plainText(meta.ImageDescription?.value || '');
+    const titleKey = normalizeName(title);
+    const descriptionKey = normalizeName(imageDescription);
+    // Require the exact cultivar name in the file title or photographer-supplied description.
+    if (!titleKey.includes(needle) && !descriptionKey.includes(needle)) continue;
     const imageUrl = safeUrl(info.thumburl || info.url);
     const pageUrl = safeUrl(info.descriptionurl);
     const license = plainText(meta.LicenseShortName?.value || meta.UsageTerms?.value || '');
     if (!imageUrl || !pageUrl || !/^(CC BY|CC0|Public domain|PD)/i.test(license)) continue;
     const artist = plainText(meta.Artist?.value || meta.Credit?.value || '');
-    const alt = plainText(meta.ImageDescription?.value || title);
+    const alt = imageDescription || title;
+    if (!artist || !alt || !normalizeName(alt).includes(needle)) continue;
     return { imageUrl, pageUrl, license, artist, alt };
   }
   return null;
@@ -313,6 +358,27 @@ async function saveProfile(name, key, catalogItem) {
   if (description.length < 20) missing.push('description');
   if (!sourceUrl) missing.push('source URL');
 
+  // A populated value is not automatically a verified value. Publish only claims
+  // explicitly marked "supported" by the source's field-level evidence.
+  const evidence = item.evidence || item.evidence_status || null;
+  const requiredEvidence = [
+    ['THC', ['thc','total thc','thc content']],
+    ['CBD', ['cbd','total cbd','cbd content']],
+    ['terpene profile', ['terpenes','terpene profile','dominant terpenes']],
+    ['description', ['description','strain description','cultivar description']]
+  ];
+  for (const [label, aliases] of requiredEvidence) {
+    const state = evidenceState(evidence, aliases);
+    if (state !== 'supported') missing.push(label + ' evidence: ' + state);
+  }
+  if (/\b(not an authentic|not a real|not a genuine) cannabis cultivar\b|\bmisnomer referencing\b|\bdispensary listing rather than a cultivar\b/i.test(description)) {
+    missing.push('confirmed cultivar identity');
+  }
+  const thcNumbers = numericValues(thc);
+  if (thcNumbers.some(value => value > 45 || value < 0)) missing.push('plausible flower THC range');
+  const cbdNumbers = numericValues(cbd);
+  if (cbdNumbers.some(value => value > 40 || value < 0)) missing.push('plausible flower CBD range');
+
   let photo = null;
   if (!missing.length) {
     photo = await findLicensedCommonsImage(name);
@@ -324,6 +390,7 @@ async function saveProfile(name, key, catalogItem) {
   }
 
   const additionalFields = {};
+  if (hasValue(evidence)) additionalFields.evidence = evidence;
   const known = new Set([
     'id','name','display_title','title','slug','url','link','permalink','description','excerpt','content','summary',
     'thc','thc_content','thc_range','total_thc','thc_percent','thc_percentage',
