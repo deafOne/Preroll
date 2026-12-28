@@ -17,7 +17,7 @@ const pool = new Pool({
 
 const API = 'https://www.strainapi.com/wp-json/strainapi/v1';
 const REQUEST_GAP_MS = 10000;
-const BATCH_SIZE = Math.max(1, Math.min(40, Number(process.env.STRAIN_PROFILE_BATCH_SIZE) || 20));
+const BATCH_SIZE = Math.max(1, Math.min(40, Number(process.env.STRAIN_PROFILE_BATCH_SIZE) || 40));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let lastRequestAt = 0;
 
@@ -495,7 +495,19 @@ async function saveProfile(name, key, catalogItem) {
         OR (status='not_found' AND (attempted_at IS NULL OR attempted_at < now() - interval '30 days'))
         OR (status='partial' AND (attempted_at IS NULL OR attempted_at < now() - interval '7 days'))
       ORDER BY CASE status WHEN 'partial' THEN 0 WHEN 'pending' THEN 1 WHEN 'error' THEN 2 ELSE 3 END,
-        strain_name
+        CASE lower(strain_name)
+          WHEN 'blue dream' THEN 0 WHEN 'og kush' THEN 1 WHEN 'sour diesel' THEN 2
+          WHEN 'girl scout cookies' THEN 3 WHEN 'granddaddy purple' THEN 4
+          WHEN 'gelato' THEN 5 WHEN 'gorilla glue' THEN 6 WHEN 'white widow' THEN 7
+          WHEN 'jack herer' THEN 8 WHEN 'northern lights' THEN 9
+          WHEN 'wedding cake' THEN 10 WHEN 'gelato 41' THEN 11
+          WHEN 'zkittlez' THEN 12 WHEN 'gorilla glue 4' THEN 13
+          WHEN 'pineapple express' THEN 14 WHEN 'green crack' THEN 15
+          WHEN 'purple punch' THEN 16 WHEN 'runtz' THEN 17
+          WHEN 'do si dos' THEN 18 WHEN 'chemdawg' THEN 19
+          ELSE 100 END,
+        CASE WHEN strain_name ~ '^[0-9]' THEN 1 ELSE 0 END,
+        length(strain_name), strain_name
       LIMIT $1
     `, [BATCH_SIZE]);
 
