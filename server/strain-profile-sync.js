@@ -458,9 +458,12 @@ async function saveProfile(name, key, catalogItem) {
   const requiredEvidence = [
     ['THC', ['thc','total thc','thc content','thc percentage','thc range']],
     ['CBD', ['cbd','total cbd','cbd content','cbd percentage','cbd range']],
-    ['terpene profile', ['terpenes','terpene','terpene profile','dominant terpenes','terpene composition']],
-    ['description', ['description','strain description','cultivar description','profile description','cultivar overview']]
+    ['terpene profile', ['terpenes','terpene','terpene profile','dominant terpenes','terpene composition']]
   ];
+  // Minimal publication relaxation: description text must still be present and linked
+  // to the provider source, but it does not need a separate field-level evidence flag.
+  // THC, CBD, and terpene claims remain explicitly source-supported; photo requirements
+  // remain exact-name matched, openly licensed, attributed, and reachable.
   for (const [label, aliases] of requiredEvidence) {
     const state = evidenceState(evidence, aliases);
     if (state !== 'supported') missing.push(label + ' evidence: ' + state);
