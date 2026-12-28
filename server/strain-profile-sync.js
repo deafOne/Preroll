@@ -115,11 +115,14 @@ async function loadProviderCatalog() {
   if (state.rowCount && state.rows[0].complete) {
     const cached = await pool.query('SELECT name_key,provider_record FROM strain_provider_catalog');
     const items = new Map(cached.rows.map(row => [row.name_key, row.provider_record]));
+    const knownNames = ['Blue Dream','OG Kush','Sour Diesel','Girl Scout Cookies','Gelato','Northern Lights'];
     console.log(JSON.stringify({
       event: 'strain_provider_catalog_cache_hit',
       records: items.size,
       pages: state.rows[0].pages,
-      totalPages: state.rows[0].total_pages
+      totalPages: state.rows[0].total_pages,
+      knownNameCoverage: knownNames.map(name => ({ name, exactMatch: items.has(normalizeName(name)) })),
+      sampleNames: [...items.values()].slice(0, 8).map(recordName)
     }));
     return { items, complete: true, pages: state.rows[0].pages, totalPages: state.rows[0].total_pages };
   }
