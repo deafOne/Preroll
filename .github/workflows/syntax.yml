@@ -85,11 +85,11 @@ jobs:
               try {
                 page = await fetch('https://preroll-org-frontend.onrender.com/strains/', { signal: AbortSignal.timeout(15000), cache: 'no-store' });
                 html = await page.text();
-                if (page.ok && html.includes('strainModal') && html.includes('strains.js?v=12')) break;
+                if (page.ok && html.includes('strainModal') && html.includes('strains.js?v=13')) break;
               } catch {}
               await wait(5000);
             }
-            if (!page?.ok || !html.includes('strainModal') || !html.includes('strains.js?v=12')) {
+            if (!page?.ok || !html.includes('strainModal') || !html.includes('strains.js?v=13')) {
               throw new Error('Strain library overlay did not become available after deployment polling.');
             }
             console.log('Verified strain gate passed:', data.strains.length, 'published records; queue:', JSON.stringify(data.coverage.queue));
